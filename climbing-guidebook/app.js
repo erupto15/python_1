@@ -20335,6 +20335,8 @@
                 const user = this.getCurrentUser();
                 this.renderProfileIdentity(user);
                 this.updateProfileAvatar(user, null);
+                this._profileActivityEnd = null;
+                this._profileActivitySelected = null;
 
                 try {
                     const [profile, ascents, leaderboard] = await Promise.all([
@@ -20546,6 +20548,190 @@
                 `;
                 this.bindProfileSendsStatCardClicks(grid.querySelector('[data-profile-stat="sends"]'));
                 this.bindProfileRankingStatCardClick(grid);
+                this.renderProfileActivityChart(ascents);
+            }
+
+            profileActivityDayKey(date) {
+                const y = date.getFullYear();
+                const m = String(date.getMonth() + 1).padStart(2, '0');
+                const d = String(date.getDate()).padStart(2, '0');
+                return `${y}-${m}-${d}`;
+            }
+
+            profileActivityStartOfDay(date) {
+                return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+            }
+
+            renderProfileActivityChart(ascents) {
+                if (ascents !== undefined) {
+                    this._profileActivityAscents = Array.isArray(ascents) ? ascents : [];
+                }
+                const box = document.getElementById('profileActivityChart');
+                if (!box) return;
+
+                const PERIOD_DAYS = 14;
+                const today = this.profileActivityStartOfDay(new Date());
+                const todayKey = this.profileActivityDayKey(today);
+                if (!this._profileActivityEnd || this._profileActivityEnd > today) {
+                    this._profileActivityEnd = today;
+                }
+                const end = this._profileActivityEnd;
+
+                const byDay = new Map();
+                for (const a of this._profileActivityAscents || []) {
+                    if (!a?.logged_at) continue;
+                    const when = new Date(a.logged_at);
+                    if (Number.isNaN(when.getTime())) continue;
+                    const key = this.profileActivityDayKey(when);
+                    if (!byDay.has(key)) byDay.set(key, []);
+                    byDay.get(key).push(a);
+                }
+
+                const days = [];
+                for (let i = PERIOD_DAYS - 1; i >= 0; i--) {
+                    const date = new Date(end.getFullYear(), end.getMonth(), end.getDate() - i);
+                    const key = this.profileActivityDayKey(date);
+                    const items = byDay.get(key) || [];
+                    const routes = items.filter((a) => this.normalizeAscentClimbType(a) === 'route').length;
+                    days.push({ date, key, items, routes, boulders: items.length - routes });
+                }
+
+                const keys = new Set(days.map((d) => d.key));
+                if (!this._profileActivitySelected || !keys.has(this._profileActivitySelected)) {
+                    const lastActive = [...days].reverse().find((d) => d.items.length);
+                    this._profileActivitySelected = (lastActive || days[days.length - 1]).key;
+                }
+
+                const maxCount = Math.max(0, ...days.map((d) => d.items.length));
+                const scaleMax = Math.max(4, Math.ceil(maxCount / 4) * 4);
+                const ticks = [4, 3, 2, 1, 0].map((k) => (scaleMax / 4) * k);
+                const totalSends = days.reduce((sum, d) => sum + d.items.length, 0);
+                const weekdayShort = (date) => date.toLocaleDateString('ru-RU', { weekday: 'short' }).replace('.', '');
+                const shortDate = (date) => date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }).replace('.', '');
+                const yearSuffix = end.getFullYear() === today.getFullYear() ? '' : ` ${end.getFullYear()}`;
+                const rangeLabel = `${shortDate(days[0].date)} – ${shortDate(end)}${yearSuffix}`;
+                const isCurrent = end.getTime() === today.getTime();
+                const chevron = (path) => `<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="${path}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
+                const barsHtml = days.map((d) => {
+                    const total = d.items.length;
+                    const routePct = (d.routes / scaleMax) * 100;
+                    const boulderPct = (d.boulders / scaleMax) * 100;
+                    const selected = d.key === this._profileActivitySelected;
+                    const label = `${d.date.toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' })}: ${total} ${this.ruPlural(total, 'пролаз', 'пролаза', 'пролазов')}`;
+                    return `<button type="button" class="profile-activity-col${selected ? ' is-selected' : ''}${d.key === todayKey ? ' is-today' : ''}" data-activity-day="${d.key}" aria-label="${this.escapeHtml(label)}" aria-pressed="${selected}">
+                        <span class="profile-activity-bar">
+                            ${total ? `<span class="profile-activity-count" style="bottom:${routePct + boulderPct}%">${total}</span>` : ''}
+                            <span class="profile-activity-stack" style="height:${routePct + boulderPct}%">
+                                ${d.boulders ? `<span class="profile-activity-seg profile-activity-seg--boulder" style="flex-grow:${d.boulders}"></span>` : ''}
+                                ${d.routes ? `<span class="profile-activity-seg profile-activity-seg--route" style="flex-grow:${d.routes}"></span>` : ''}
+                            </span>
+                        </span>
+                        <span class="profile-activity-day">${this.escapeHtml(weekdayShort(d.date))}</span>
+                        <span class="profile-activity-date">${d.date.getDate()}</span>
+                    </button>`;
+                }).join('');
+
+                const selectedDay = days.find((d) => d.key === this._profileActivitySelected);
+                box.innerHTML = `
+                    <div class="profile-activity-head">
+                        <div class="profile-activity-title">
+                            <strong>Активность</strong>
+                            <span>${this.escapeHtml(rangeLabel)} · ${totalSends} ${this.ruPlural(totalSends, 'пролаз', 'пролаза', 'пролазов')}</span>
+                        </div>
+                        <div class="profile-activity-nav">
+                            <button type="button" class="btn btn-ghost btn-small" data-activity-shift="-1" aria-label="Предыдущие ${PERIOD_DAYS} дней">${chevron('M7.5 2.5 4 6l3.5 3.5')}</button>
+                            <button type="button" class="btn btn-ghost btn-small" data-activity-today${isCurrent ? ' disabled' : ''} aria-label="К сегодняшнему дню">Сегодня</button>
+                            <button type="button" class="btn btn-ghost btn-small" data-activity-shift="1"${isCurrent ? ' disabled' : ''} aria-label="Следующие ${PERIOD_DAYS} дней">${chevron('M4.5 2.5 8 6l-3.5 3.5')}</button>
+                        </div>
+                    </div>
+                    <div class="profile-activity-chart">
+                        <div class="profile-activity-axis" aria-hidden="true">
+                            ${ticks.map((t) => `<span>${t}</span>`).join('')}
+                        </div>
+                        <div class="profile-activity-plot">
+                            <div class="profile-activity-grid" aria-hidden="true">${ticks.map(() => '<span></span>').join('')}</div>
+                            <div class="profile-activity-cols">${barsHtml}</div>
+                        </div>
+                    </div>
+                    <div class="profile-activity-legend" aria-hidden="true">
+                        <span class="profile-activity-legend-item profile-activity-legend-item--route">Трудность</span>
+                        <span class="profile-activity-legend-item profile-activity-legend-item--boulder">Боулдеринг</span>
+                    </div>
+                    ${this.buildProfileActivityDayHtml(selectedDay)}
+                `;
+
+                if (!box.dataset.activityBound) {
+                    box.dataset.activityBound = '1';
+                    box.addEventListener('click', (e) => {
+                        const dayBtn = e.target.closest('[data-activity-day]');
+                        if (dayBtn) {
+                            this._profileActivitySelected = dayBtn.getAttribute('data-activity-day');
+                            this.renderProfileActivityChart();
+                            return;
+                        }
+                        const shiftBtn = e.target.closest('[data-activity-shift]');
+                        if (shiftBtn && !shiftBtn.disabled) {
+                            const dir = Number(shiftBtn.getAttribute('data-activity-shift'));
+                            const cur = this._profileActivityEnd;
+                            this._profileActivityEnd = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate() + dir * PERIOD_DAYS);
+                            this._profileActivitySelected = null;
+                            this.renderProfileActivityChart();
+                            return;
+                        }
+                        if (e.target.closest('[data-activity-today]')) {
+                            this._profileActivityEnd = null;
+                            this._profileActivitySelected = null;
+                            this.renderProfileActivityChart();
+                            return;
+                        }
+                        const openBtn = e.target.closest('[data-open-climb-type]');
+                        if (openBtn) {
+                            const climbId = Number(openBtn.getAttribute('data-open-climb-id'));
+                            if (Number.isFinite(climbId)) {
+                                void this.openAscentFromProfile(openBtn.getAttribute('data-open-climb-type'), climbId);
+                            }
+                        }
+                    });
+                }
+            }
+
+            buildProfileActivityDayHtml(day) {
+                if (!day) return '';
+                const title = day.date.toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+                if (!day.items.length) {
+                    return `<div class="profile-activity-details">
+                        <div class="profile-activity-details-title">${this.escapeHtml(title)}</div>
+                        <p class="profile-activity-empty">В этот день пролазов нет</p>
+                    </div>`;
+                }
+                const sorted = [...day.items].sort((a, b) => new Date(a.logged_at) - new Date(b.logged_at));
+                const groupHtml = (climbType, label) => {
+                    const items = sorted.filter((a) => this.normalizeAscentClimbType(a) === climbType);
+                    if (!items.length) return '';
+                    return `<div class="profile-activity-group">
+                        <span class="ranking-discipline-tag ranking-discipline-tag--${climbType}">${label} · ${items.length}</span>
+                        ${items.map((a) => {
+                            const d = this.resolveAscentDisplay(a);
+                            const style = a.ascent_style || '';
+                            const deleted = !!a.climb_deleted || d.climbId == null;
+                            const attrs = deleted
+                                ? ' disabled aria-disabled="true"'
+                                : ` data-open-climb-type="${d.climbType}" data-open-climb-id="${d.climbId}"`;
+                            return `<button type="button" class="profile-activity-item"${attrs}>
+                                <span class="profile-activity-time">${this.escapeHtml(this.formatAscentWhen(a.logged_at, { timeOnly: true }))}</span>
+                                <span class="profile-activity-name">${this.escapeHtml(d.name)}</span>
+                                ${d.grade ? `<span class="profile-sends-preview-grade">${this.escapeHtml(d.grade)}</span>` : ''}
+                                ${style ? `<span class="profile-style-badge style-${style}">${this.escapeHtml(this.ascentStyleLabel(style))}</span>` : ''}
+                            </button>`;
+                        }).join('')}
+                    </div>`;
+                };
+                return `<div class="profile-activity-details">
+                    <div class="profile-activity-details-title">${this.escapeHtml(title)} · ${day.items.length} ${this.ruPlural(day.items.length, 'пролаз', 'пролаза', 'пролазов')}</div>
+                    ${groupHtml('route', 'Трудность')}
+                    ${groupHtml('boulder', 'Боулдеринг')}
+                </div>`;
             }
 
             isClimbInCatalog(climbType, climbId) {
