@@ -1,0 +1,56 @@
+name: Wipe ranking ascents
+
+on:
+  workflow_dispatch:
+
+jobs:
+  wipe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete climb_ascents on production
+        env:
+          TIMEWEB_SSH_KEY: ${{ secrets.TIMEWEB_SSH_KEY }}
+          TIMEWEB_HOST: ${{ vars.TIMEWEB_HOST }}
+          TIMEWEB_USER: ${{ vars.TIMEWEB_USER }}
+        run: |
+          set -euo pipefail
+          HOST="${TIMEWEB_HOST:-92.246.76.142}"
+          USER="${TIMEWEB_USER:-root}"
+          if [ -z "${TIMEWEB_SSH_KEY:-}" ]; then
+            echo "TIMEWEB_SSH_KEY is required." >&2
+            exit 1
+          fi
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "${TIMEWEB_SSH_KEY}" > ~/.ssh/timeweb_ci_key
+          chmod 600 ~/.ssh/timeweb_ci_key
+          ssh-keyscan -H "${HOST}" >> ~/.ssh/known_hosts
+          ssh -i ~/.ssh/timeweb_ci_key -o IdentitiesOnly=yes "${USER}@${HOST}" bash -s <<'REMOTE'
+          set -euo pipefail
+          cd /opt/guide-rus/current/climbing-guidebook/backend
+          . .venv/bin/activate
+          python3 - <<'PY'
+          from pathlib import Path
+          from sqlalchemy import create_engine, text
+
+          env = {}
+          for line in Path("/etc/guide-rus/backend.env").read_text().splitlines():
+              line = line.strip()
+              if not line or line.startswith("#") or "=" not in line:
+                  continue
+              key, value = line.split("=", 1)
+              if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                  value = value[1:-1]
+              env[key] = value
+          url = env.get("DATABASE_URL", "")
+          if not url.startswith("postgresql"):
+              raise SystemExit("DATABASE_URL is not PostgreSQL")
+          engine = create_engine(url)
+          with engine.begin() as conn:
+              before = conn.execute(text("SELECT count(*) FROM climb_ascents")).scalar()
+              print(f"before={before}")
+              deleted = conn.execute(text("DELETE FROM climb_ascents")).rowcount
+              after = conn.execute(text("SELECT count(*) FROM climb_ascents")).scalar()
+              print(f"deleted={deleted} after={after}")
+          PY
+          REMOTE
