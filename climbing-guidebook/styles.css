@@ -3343,6 +3343,49 @@
             transition: transform 0.22s ease-out;
         }
 
+        .photo-wrap.is-start-focus:not(.is-photo-gesturing) .stage {
+            transition: transform 0.62s cubic-bezier(0.22, 0.82, 0.2, 1);
+        }
+
+        .topo-hold-silhouette {
+            fill: rgba(255, 255, 255, 0.2);
+            stroke: rgba(255, 255, 255, 0.95);
+            stroke-width: 2.5;
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        .topo-hold-wrap.is-silhouette .topo-hold-silhouette {
+            opacity: 1;
+            transform-box: fill-box;
+            transform-origin: center;
+            animation: start-hold-silhouette 1.15s ease-in-out infinite;
+        }
+
+        .topo-hold-wrap.is-silhouette .topo-hold {
+            fill: rgba(255, 255, 255, 0.16);
+            stroke: #ffffff;
+            filter: drop-shadow(0 0 5px rgba(255, 255, 255, 0.95));
+        }
+
+        @keyframes start-hold-silhouette {
+            0%, 100% { opacity: 0.45; }
+            50% { opacity: 1; }
+        }
+
+        .climb-start-holds-ghost {
+            position: fixed;
+            z-index: 1100;
+            margin: 0;
+            object-fit: cover;
+            border-radius: 12px;
+            border: 2px solid rgba(255, 255, 255, 0.92);
+            box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+            pointer-events: none;
+            transform-origin: center center;
+            transition: transform 0.62s cubic-bezier(0.22, 0.82, 0.2, 1), opacity 0.62s ease;
+        }
+
         .photo-wrap.is-photo-cover .stage {
             inset: auto !important;
             left: 50% !important;

@@ -5700,6 +5700,7 @@
             const rPx = labeled ? TOPO_MARKUP.labeledHoldRadiusPx : TOPO_MARKUP.holdRadiusPx;
             const g = topoScreenGroup(NS, nx, ny, geom);
             g.setAttribute('class', labeled ? 'topo-hold-wrap topo-hold-wrap--labeled' : 'topo-hold-wrap');
+            if (labelText === 'Старт') g.classList.add('topo-hold-wrap--start');
             const c = document.createElementNS(NS, 'circle');
             c.setAttribute('class', labeled ? 'topo-hold topo-hold--labeled' : 'topo-hold');
             c.setAttribute('cx', '0');
@@ -5708,6 +5709,14 @@
             c.setAttribute('fill', TOPO_MARKUP.holdFill);
             c.setAttribute('stroke', TOPO_MARKUP.holdStroke);
             c.setAttribute('stroke-width', String(TOPO_MARKUP.holdStrokePx));
+            if (labelText === 'Старт') {
+                const halo = document.createElementNS(NS, 'circle');
+                halo.setAttribute('class', 'topo-hold-silhouette');
+                halo.setAttribute('cx', '0');
+                halo.setAttribute('cy', '0');
+                halo.setAttribute('r', String(Math.round(rPx * 1.9)));
+                g.appendChild(halo);
+            }
             g.appendChild(c);
 
             if (labelText) {
@@ -16804,7 +16813,7 @@
                     if (!ctx || ctx.climbType !== 'boulder') return;
                     const photo = this.findStartHoldsPhoto(ctx.climbType, ctx.climbId);
                     if (photo) {
-                        this.openStartHoldsViewer();
+                        if (!this.focusMainPhotoOnStartHolds()) this.openStartHoldsViewer();
                         return;
                     }
                     if (this.isAdmin()) document.getElementById('climbStartHoldsFile')?.click();
@@ -17555,6 +17564,11 @@
                         }
                     }
 
+                    if (this._startHoldsSilhouette) {
+                        svg.querySelectorAll('.topo-hold-wrap--start').forEach((el) => {
+                            el.classList.add('is-silhouette');
+                        });
+                    }
                     this.updatePreviewMarkupBadge(previewItem, true);
                 };
 
@@ -17973,6 +17987,7 @@
             }
 
             async applyPhotoGalleryIndex(index) {
+                this.clearStartHoldsFocus();
                 const g = this._photoGallery;
                 if (!g?.entries?.[index]) return;
                 g.index = index;
@@ -18136,6 +18151,91 @@
                 this._startHoldsPhotoId = photo ? String(photo.id) : '';
             }
 
+            clearStartHoldsFocus() {
+                const wrap = document.querySelector('#climbDetailPhotoMount .photo-wrap');
+                this._startHoldsSilhouette = false;
+                document.querySelectorAll('.topo-hold-wrap.is-silhouette').forEach((el) => {
+                    el.classList.remove('is-silhouette');
+                });
+                if (!wrap) return;
+                delete wrap.dataset.startFocus;
+                wrap.classList.remove('is-start-focus');
+                resetPhotoStageZoom(wrap);
+            }
+
+            flyStartHoldsThumb(screenX, screenY) {
+                const frame = document.getElementById('climbStartHoldsOpen');
+                const img = document.getElementById('climbStartHoldsImage');
+                if (!frame || !img?.getAttribute('src')) return;
+                document.querySelectorAll('.climb-start-holds-ghost').forEach((el) => el.remove());
+                const from = frame.getBoundingClientRect();
+                if (from.width < 8) return;
+                const ghost = img.cloneNode(true);
+                ghost.className = 'climb-start-holds-ghost';
+                ghost.style.left = `${from.left}px`;
+                ghost.style.top = `${from.top}px`;
+                ghost.style.width = `${from.width}px`;
+                ghost.style.height = `${from.height}px`;
+                document.body.appendChild(ghost);
+                const size = 52;
+                const dx = screenX - (from.left + from.width / 2);
+                const dy = screenY - (from.top + from.height / 2);
+                requestAnimationFrame(() => {
+                    ghost.style.transform = `translate(${dx}px, ${dy}px) scale(${size / from.width})`;
+                    ghost.style.opacity = '0';
+                });
+                window.setTimeout(() => ghost.remove(), 700);
+            }
+
+            focusMainPhotoOnStartHolds() {
+                const mount = document.getElementById('climbDetailPhotoMount');
+                const wrap = mount?.querySelector('.photo-wrap');
+                const ctx = this._climbDetailContext;
+                if (!wrap || !ctx || ctx.climbType !== 'boulder') return false;
+                if (wrap.dataset.startFocus === '1') {
+                    this.clearStartHoldsFocus();
+                    return true;
+                }
+                const photo = getPhotos().find((p) => String(p.id) === String(ctx.shownPhotoId) && !isStartHoldsPhoto(p))
+                    || getPhotos().find((p) => p.type === 'boulder' && String(p.climbId) === String(ctx.climbId) && !isStartHoldsPhoto(p) && p.markup);
+                const markup = normalizePhotoMarkup(photo?.markup, 'boulder');
+                const holds = markup?.startHolds || [];
+                if (!holds.length) return false;
+                const cover = syncPhotoCoverBox(wrap);
+                const geom = getMarkupStageGeometry(mount);
+                if (!cover || !isMarkupStageReady(geom)) return false;
+                const points = holds.map((p) => (
+                    markup.coordSpace === 'image' ? p : boulderStoredToImageNorm(p, geom, false)
+                ));
+                const xs = points.map((p) => Number(p.x) * cover.baseW);
+                const ys = points.map((p) => Number(p.y) * cover.baseH);
+                const minX = Math.min(...xs);
+                const maxX = Math.max(...xs);
+                const minY = Math.min(...ys);
+                const maxY = Math.max(...ys);
+                const cx = (minX + maxX) / 2;
+                const cy = (minY + maxY) / 2;
+                const boxW = Math.max(72, maxX - minX + 120);
+                const boxH = Math.max(72, maxY - minY + 120);
+                let scale = Math.min((cover.viewW * 0.62) / boxW, (cover.viewH * 0.62) / boxH);
+                scale = Math.max(1.35, Math.min(4.2, scale));
+                const z = getPhotoZoomState(wrap);
+                z.scale = scale;
+                z.tx = -((cx - cover.baseW / 2) * scale);
+                z.ty = -((cy - cover.baseH / 2) * scale);
+                clampPhotoStagePan(wrap);
+                wrap.classList.add('is-start-focus');
+                wrap.dataset.startFocus = '1';
+                this._startHoldsSilhouette = true;
+                applyPhotoStageTransform(wrap);
+                mount.querySelectorAll('.topo-hold-wrap--start').forEach((el) => el.classList.add('is-silhouette'));
+                const rect = wrap.getBoundingClientRect();
+                const screenX = rect.left + rect.width / 2 + z.tx + (cx - cover.baseW / 2) * z.scale;
+                const screenY = rect.top + rect.height / 2 + z.ty + (cy - cover.baseH / 2) * z.scale;
+                this.flyStartHoldsThumb(screenX, screenY);
+                return true;
+            }
+
             openStartHoldsViewer() {
                 const ctx = this._climbDetailContext;
                 const photo = ctx ? this.findStartHoldsPhoto(ctx.climbType, ctx.climbId) : null;
@@ -18211,6 +18311,7 @@
             }
 
             async showClimbDetailDialog(climbType, climbId, opts = {}) {
+                this.clearStartHoldsFocus();
                 const idStr = String(climbId);
                 const openKey = `${climbType}:${idStr}`;
                 if (this._climbDetailOpenFlight === openKey) {
