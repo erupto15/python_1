@@ -11104,7 +11104,7 @@
 
             selectMapPinAddKind(kind) {
                 if (!this.isAdmin()) return;
-                const next = ['area', 'sector', 'sector_route', 'sector_boulder', 'boulder'].includes(kind) ? kind : null;
+                const next = ['area', 'sector', 'sector_route', 'sector_boulder', 'route', 'boulder'].includes(kind) ? kind : null;
                 if (!next) return;
                 this._mapPinAddMenuOpen = false;
                 this._mapPinAddKind = next === 'sector' ? 'sector_route' : next;
@@ -11114,11 +11114,14 @@
                     area: 'район',
                     sector_route: 'сектор трудности',
                     sector_boulder: 'сектор боулдеринга',
+                    route: 'трудность',
                     boulder: 'боулдеринг'
                 };
                 this.updateMapStatus(this._mapPinAddKind === 'boulder'
                     ? 'Кликните по карте — новая точка. Клик по уже существующей точке боулдера добавит боулдер на неё.'
-                    : `Кликните на карте — поставить ${labels[this._mapPinAddKind]}.`);
+                    : (this._mapPinAddKind === 'route'
+                        ? 'Кликните по карте — новая трасса. Затем выберите сектор или создайте новый.'
+                        : `Кликните на карте — поставить ${labels[this._mapPinAddKind]}.`));
             }
 
             catalogPinChoices(kind) {
@@ -11211,38 +11214,93 @@
                     }
                     return;
                 }
-                if (kind === 'boulder') {
-                    let sectorId = this.mapPinSectorId();
-                    if (!sectorId) {
-                        const areaId = this.mapPinAreaId();
-                        const sectors = getSectors().filter((sector) => !areaId || Number(sector.areaId) === areaId);
-                        if (!sectors.length) {
-                            this.showToast('Сначала поставьте сектор, затем боулдеринг', true);
-                            return;
-                        }
-                        const pick = await this.promptMapTextInput({
-                            title: 'Сектор для боулдеринга',
-                            selectLabel: 'Сектор',
-                            selectOptions: sectors.map((sector) => ({ value: sector.id, label: sector.name })),
-                            defaultSelectValue: sectors[0]?.id,
-                            hideTextInput: true,
-                            hint: 'Новый боулдеринг появится в этом секторе.'
-                        });
-                        if (!pick?.selectValue) return;
-                        sectorId = Number(pick.selectValue);
+                if (kind === 'boulder' || kind === 'route') {
+                    const picked = await this.pickSectorForNewClimb(kind, lat, lng);
+                    if (!picked) return;
+                    if (kind === 'route') {
+                        this.quickAddRouteInSector(picked);
+                        const input = document.getElementById('quickRouteCoordinates');
+                        if (input) input.value = loc;
+                        const subtitle = document.getElementById('quickRouteDialogSubtitle');
+                        if (subtitle) subtitle.textContent = 'Новая трасса на карте — укажите название и категорию';
+                    } else {
+                        this.quickAddBoulderInSector(picked);
+                        this._lockBoulderPin = null;
+                        const input = document.getElementById('quickBoulderCoordinates');
+                        if (input) input.value = loc;
+                        const subtitle = document.getElementById('quickBoulderDialogSubtitle');
+                        if (subtitle) subtitle.textContent = 'Новая точка на карте — укажите название и категорию';
                     }
-                    if (!Number.isFinite(sectorId) || sectorId <= 0) return;
-                    this.quickAddBoulderInSector(sectorId);
-                    this._lockBoulderPin = null;
-                    const input = document.getElementById('quickBoulderCoordinates');
-                    if (input) input.value = loc;
-                    const subtitle = document.getElementById('quickBoulderDialogSubtitle');
-                    if (subtitle) subtitle.textContent = 'Новая точка на карте — укажите название и категорию';
                 }
+            }
+
+            async pickSectorForNewClimb(climbKind, lat, lng) {
+                let sectorId = climbKind === 'boulder' ? this.mapPinSectorId() : 0;
+                if (sectorId) return sectorId;
+                const areaId = this.mapPinAreaId();
+                const sectors = getSectors().filter((sector) => !areaId || Number(sector.areaId) === Number(areaId));
+                const pick = await this.promptMapTextInput({
+                    title: climbKind === 'route' ? 'Сектор для трудности' : 'Сектор для боулдеринга',
+                    selectLabel: 'Сектор',
+                    selectOptions: [
+                        { value: '__new_sector__', label: 'Новый сектор' },
+                        ...sectors.map((sector) => ({ value: sector.id, label: sector.name }))
+                    ],
+                    defaultSelectValue: sectors[0]?.id || '__new_sector__',
+                    hideTextInput: true,
+                    hint: climbKind === 'route'
+                        ? 'Новая трасса появится в этом секторе. Можно создать новый.'
+                        : 'Новый боулдеринг появится в этом секторе. Можно создать новый.'
+                });
+                if (!pick?.selectValue) return 0;
+                if (String(pick.selectValue) !== '__new_sector__') {
+                    const id = Number(pick.selectValue);
+                    return Number.isFinite(id) && id > 0 ? id : 0;
+                }
+                let targetAreaId = areaId || Number(sectors[0]?.areaId) || 0;
+                if (!targetAreaId) {
+                    const areas = getAreas();
+                    if (!areas.length) {
+                        this.showToast('Сначала создайте район', true);
+                        return 0;
+                    }
+                    const areaPick = await this.promptMapTextInput({
+                        title: 'Район для сектора',
+                        selectLabel: 'Район',
+                        selectOptions: areas.map((area) => ({ value: area.id, label: area.name })),
+                        defaultSelectValue: areas[0]?.id,
+                        hideTextInput: true,
+                        hint: 'Новый сектор будет в этом районе.'
+                    });
+                    if (!areaPick?.selectValue) return 0;
+                    targetAreaId = Number(areaPick.selectValue);
+                }
+                if (!Number.isFinite(targetAreaId) || targetAreaId <= 0) return 0;
+                this._keepPendingMapPin = true;
+                this._pendingMapPinCreate = {
+                    kind: climbKind === 'route' ? 'climb_route' : 'climb_boulder',
+                    lat,
+                    lng
+                };
+                this.showAddSectorDialog(targetAreaId);
+                this._keepPendingMapPin = false;
+                const input = document.getElementById('sectorLocation');
+                if (input) input.value = this.formatLocationInput(lat, lng);
+                const title = document.getElementById('sectorDialogTitle');
+                if (title) {
+                    title.textContent = climbKind === 'route'
+                        ? 'Новый сектор трудности'
+                        : 'Новый сектор боулдеринга';
+                }
+                return 0;
             }
 
             async placeCatalogEntityPin(kind, lat, lng) {
                 if (!this.requireAdmin('Добавление метки')) return;
+                if (kind === 'route') {
+                    await this.beginCreateCatalogPin('route', lat, lng);
+                    return;
+                }
                 const placeKind = kind === 'sector' ? 'sector_route' : kind;
                 const choices = this.catalogPinChoices(placeKind);
                 const preferred = choices.find((item) => !item.hasPin) || null;
@@ -15344,6 +15402,7 @@
                     const pendingPin = !id ? this._pendingMapPinCreate : null;
                     this._pendingMapPinCreate = null;
                     let placedBoulderSector = false;
+                    const climbAfterSector = pendingPin?.kind === 'climb_boulder' || pendingPin?.kind === 'climb_route';
                     if (
                         pendingPin?.kind === 'sector_boulder'
                         && location.latitude != null
@@ -15372,6 +15431,24 @@
                     this.fillSectorSelects();
                     this.renderCatalog();
                     this.updateMapMarkers();
+                    if (climbAfterSector && savedSector?.id != null) {
+                        const loc = this.formatLocationInput(pendingPin.lat, pendingPin.lng);
+                        if (pendingPin.kind === 'climb_route') {
+                            this.quickAddRouteInSector(savedSector.id);
+                            const input = document.getElementById('quickRouteCoordinates');
+                            if (input && loc) input.value = loc;
+                            const subtitle = document.getElementById('quickRouteDialogSubtitle');
+                            if (subtitle) subtitle.textContent = `Новая трасса в секторе «${name}»`;
+                        } else {
+                            this.quickAddBoulderInSector(savedSector.id);
+                            const input = document.getElementById('quickBoulderCoordinates');
+                            if (input && loc) input.value = loc;
+                            const subtitle = document.getElementById('quickBoulderDialogSubtitle');
+                            if (subtitle) subtitle.textContent = `Новый боулдеринг в секторе «${name}»`;
+                        }
+                        this.showToast('Сектор сохранён');
+                        return;
+                    }
                     this.showToast(
                         id
                             ? 'Сектор обновлён'
