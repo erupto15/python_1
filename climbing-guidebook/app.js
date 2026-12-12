@@ -6638,7 +6638,24 @@
                 return '';
             }
 
-            openAuthDialog(kind = 'login') {
+            setAuthLoginMode(admin) {
+                const title = document.getElementById('authLoginTitle');
+                const label = document.querySelector('label[for="authLoginEmail"]');
+                const input = document.getElementById('authLoginEmail');
+                if (title) title.textContent = admin ? 'Вход администратора' : 'Вход';
+                if (label) label.textContent = admin ? 'Логин' : 'Почта';
+                if (input) {
+                    input.type = admin ? 'text' : 'email';
+                    input.inputMode = admin ? 'text' : 'email';
+                    input.placeholder = admin ? 'admin' : 'you@example.com';
+                    input.title = admin ? 'Логин: admin или email администратора' : '';
+                }
+                document.getElementById('authLoginForgotBtn')?.classList.toggle('hidden', !!admin);
+                document.querySelector('#authLoginDialog .auth-switch')?.classList.toggle('hidden', !!admin);
+            }
+
+            openAuthDialog(kind = 'login', { admin = false } = {}) {
+                if (kind === 'login') this.setAuthLoginMode(admin);
                 const targetId = this.authDialogId(kind);
                 const email = this.currentAuthEmailDraft();
                 ['authLoginDialog', 'authRegisterDialog', 'authResetDialog'].forEach((id) => {
@@ -6957,7 +6974,7 @@
                 const passwordEl = document.getElementById('authLoginPassword');
                 if (emailEl) emailEl.value = '';
                 if (passwordEl) passwordEl.value = '';
-                this.openAuthDialog('login');
+                this.openAuthDialog('login', { admin: true });
                 this.showToast('Вход администратора: введите логин и пароль');
             }
 
