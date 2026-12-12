@@ -291,6 +291,7 @@ class PhotoCreate(BaseModel):
     mime_type: Optional[str] = Field(None, max_length=128)
     file_size_bytes: Optional[int] = None
     markup: Optional[dict[str, Any]] = None
+    photo_role: Optional[Literal["start_holds"]] = None
 
 
 class PhotoUpdate(BaseModel):
@@ -300,6 +301,7 @@ class PhotoUpdate(BaseModel):
     mime_type: Optional[str] = Field(None, max_length=128)
     file_size_bytes: Optional[int] = None
     markup: Optional[dict[str, Any]] = None
+    photo_role: Optional[Literal["start_holds"]] = None
 
 
 class PhotoRead(BaseModel):
@@ -318,6 +320,7 @@ class PhotoRead(BaseModel):
     mime_type: Optional[str]
     file_size_bytes: Optional[int]
     markup: Optional[dict[str, Any]]
+    photo_role: Optional[str] = None
     created_at: datetime
     updated_at: datetime
 

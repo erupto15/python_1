@@ -3633,6 +3633,155 @@
             justify-content: stretch;
         }
 
+        .climb-start-holds {
+            position: absolute;
+            right: 10px;
+            bottom: 36px;
+            z-index: 8;
+            width: min(34%, 132px);
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+
+        .climb-start-holds-frame {
+            position: relative;
+            display: block;
+            width: 100%;
+            aspect-ratio: 1;
+            padding: 0;
+            border: 2px solid rgba(255, 255, 255, 0.88);
+            border-radius: 12px;
+            overflow: hidden;
+            background: #111;
+            box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+            cursor: pointer;
+        }
+
+        .climb-start-holds-frame img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: block;
+        }
+
+        .climb-start-holds-label,
+        .climb-start-holds-empty-label {
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            padding: 3px 6px;
+            font-size: 10px;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+            color: #fff;
+            background: linear-gradient(180deg, transparent, rgba(0, 0, 0, 0.72));
+            pointer-events: none;
+        }
+
+        .climb-start-holds-empty-label {
+            display: none;
+        }
+
+        .climb-start-holds.is-empty .climb-start-holds-frame img,
+        .climb-start-holds.is-empty .climb-start-holds-label,
+        .climb-start-holds.is-empty .climb-start-holds-admin {
+            display: none;
+        }
+
+        .climb-start-holds.is-empty .climb-start-holds-frame {
+            border-style: dashed;
+            background: rgba(0, 0, 0, 0.55);
+        }
+
+        .climb-start-holds.is-empty .climb-start-holds-empty-label {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            inset: 0;
+            bottom: auto;
+            padding: 8px;
+            text-align: center;
+            background: none;
+            line-height: 1.25;
+        }
+
+        .climb-start-holds.is-empty .climb-start-holds-add {
+            position: absolute;
+            inset: 0;
+            margin: 0;
+            cursor: pointer;
+        }
+
+        .climb-start-holds-admin {
+            display: flex;
+            gap: 4px;
+        }
+
+        .climb-start-holds-add,
+        .climb-start-holds-delete,
+        #climbStartHoldsDelete {
+            flex: 1;
+            border: 0;
+            border-radius: 8px;
+            background: rgba(0, 0, 0, 0.72);
+            color: #fff;
+            font: inherit;
+            font-size: 11px;
+            padding: 4px 6px;
+            text-align: center;
+            cursor: pointer;
+        }
+
+        .climb-start-holds-viewer {
+            position: fixed;
+            inset: 0;
+            z-index: 1200;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 28px 16px 48px;
+            background: rgba(0, 0, 0, 0.88);
+        }
+
+        .climb-start-holds-viewer.hidden {
+            display: none;
+        }
+
+        .climb-start-holds-viewer img {
+            max-width: min(92vw, 720px);
+            max-height: min(78vh, 720px);
+            object-fit: contain;
+            border-radius: 12px;
+        }
+
+        .climb-start-holds-viewer-close {
+            position: absolute;
+            top: 12px;
+            right: 12px;
+            width: 40px;
+            height: 40px;
+            border: 0;
+            border-radius: 999px;
+            background: rgba(255, 255, 255, 0.14);
+            color: #fff;
+            font-size: 24px;
+            line-height: 1;
+            cursor: pointer;
+        }
+
+        .climb-start-holds-viewer-caption {
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: 16px;
+            text-align: center;
+            color: rgba(255, 255, 255, 0.8);
+            font-size: 13px;
+        }
+
         .climb-detail-media-tile--photo .climb-detail-photo-swipe-hint {
             position: absolute;
             left: 0;

@@ -348,3 +348,31 @@ def test_climb_rating_can_be_cleared(client, admin_headers, catalog, kind):
     assert resp.status_code == 200
     assert resp.json()["rating"] is None
     assert client.get(f"/api/{kind}/{climb_id}").json()["rating"] is None
+
+
+def test_boulder_start_holds_photo_replaces_previous(client, admin_headers, catalog):
+    boulder_id = catalog["boulder"]["id"]
+    route_id = catalog["route"]["id"]
+    rejected = client.post(
+        "/api/photos",
+        json={"climb_type": "route", "route_id": route_id, "image_url": "/start.jpg", "photo_role": "start_holds"},
+        headers=admin_headers,
+    )
+    assert rejected.status_code == 400
+
+    first = client.post(
+        "/api/photos",
+        json={"climb_type": "boulder", "boulder_id": boulder_id, "image_url": "/start-1.jpg", "photo_role": "start_holds"},
+        headers=admin_headers,
+    )
+    assert first.status_code == 201
+    second = client.post(
+        "/api/photos",
+        json={"climb_type": "boulder", "boulder_id": boulder_id, "image_url": "/start-2.jpg", "photo_role": "start_holds"},
+        headers=admin_headers,
+    )
+    assert second.status_code == 201
+    rows = client.get(f"/api/photos/by-boulder/{boulder_id}").json()
+    starts = [row for row in rows if row.get("photo_role") == "start_holds"]
+    assert len(starts) == 1
+    assert starts[0]["image_url"] == "/start-2.jpg"

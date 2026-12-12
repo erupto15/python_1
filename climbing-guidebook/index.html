@@ -1390,6 +1390,20 @@
                                 <div id="climbDetailPhotoMount" class="photo-preview-with-markup climb-detail-photo-mount climb-detail-photo-swipe" role="button" tabindex="-1" aria-label="Фото: свайп для переключения, нажатие для полного экрана">
                                     <img id="climbDetailImage" src="" alt="">
                                 </div>
+                                <div id="climbStartHolds" class="climb-start-holds hidden">
+                                    <button type="button" class="climb-start-holds-frame" id="climbStartHoldsOpen" aria-label="Стартовые зацепки">
+                                        <img id="climbStartHoldsImage" alt="">
+                                        <span class="climb-start-holds-label">Старт</span>
+                                        <span class="climb-start-holds-empty-label">Добавить фото старта</span>
+                                    </button>
+                                    <div class="climb-start-holds-admin admin-only hidden-by-role">
+                                        <label class="climb-start-holds-add">
+                                            <input type="file" id="climbStartHoldsFile" accept="image/*" hidden>
+                                            Заменить
+                                        </label>
+                                        <button type="button" id="climbStartHoldsDelete" aria-label="Удалить фото стартовых зацепок">Удалить</button>
+                                    </div>
+                                </div>
                                 <p id="climbDetailPhotoSwipeHint" class="climb-detail-photo-swipe-hint hidden">Свайп · полный экран</p>
                             </div>
                         </div>
@@ -1472,6 +1486,12 @@
             </div>
         </div>
         <p class="climb-photo-viewer-footer">Свайп между фото · щипок или +/- для zoom · двойной тап — сброс · нажмите, чтобы закрыть</p>
+    </div>
+
+    <div class="climb-start-holds-viewer hidden" id="climbStartHoldsViewer" aria-hidden="true">
+        <button type="button" class="climb-start-holds-viewer-close" id="climbStartHoldsViewerClose" aria-label="Закрыть">×</button>
+        <img id="climbStartHoldsViewerImage" alt="Стартовые зацепки">
+        <div class="climb-start-holds-viewer-caption">Стартовые зацепки</div>
     </div>
 
     <!-- Логирование пролаза (второй шаг после просмотра трассы) -->

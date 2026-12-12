@@ -4156,6 +4156,7 @@
                 climbName: p.climb_name || '',
                 climbCategory: p.climb_category || '',
                 imageData: p.image_url,
+                photoRole: p.photo_role || '',
                 description: p.description || '',
                 fileName: p.file_name || '',
                 fileType: p.mime_type || '',
@@ -4203,6 +4204,10 @@
             return photoMayHaveImage(photo);
         }
 
+        function isStartHoldsPhoto(photo) {
+            return String(photo?.photoRole || photo?.photo_role || '') === 'start_holds';
+        }
+
         /** Обложка сектора: первое фото трассы/боулдера, иначе обложка района. */
         function pickSectorCoverUrl(sectorId) {
             const sid = Number(sectorId);
@@ -4211,7 +4216,9 @@
             const tryClimbs = (climbType, climbs) => {
                 for (const climb of climbs) {
                     const p = photos.find(
-                        (ph) => ph.type === climbType && String(ph.climbId) === String(climb.id)
+                        (ph) => ph.type === climbType
+                            && String(ph.climbId) === String(climb.id)
+                            && !isStartHoldsPhoto(ph)
                     );
                     const url = resolvePhotoDisplayUrl(p?.imageData);
                     if (url) return url;
@@ -4289,7 +4296,7 @@
 
         function pickClimbDetailPhoto(photos, preferPhotoId) {
             if (!Array.isArray(photos) || !photos.length) return null;
-            const withImage = photos.filter(photoHasDisplayImage);
+            const withImage = photos.filter((p) => photoHasDisplayImage(p) && !isStartHoldsPhoto(p));
             if (preferPhotoId) {
                 const preferred = withImage.find((p) => String(p.id) === String(preferPhotoId));
                 if (preferred) return preferred;
@@ -15781,7 +15788,7 @@
                     this._photoAlbumNavList = [];
                     return;
                 }
-                const photos = getPhotos();
+                const photos = getPhotos().filter((p) => !isStartHoldsPhoto(p));
                 const filterType = document.querySelector('#photos .filter-btn.active')?.dataset.type || 'all';
                 const searchTerm = (document.getElementById('photoAlbumSearch')?.value || '').trim().toLowerCase();
 
@@ -16792,6 +16799,31 @@
                     }
                     this.openMapsChooser(target);
                 });
+                document.getElementById('climbStartHoldsOpen')?.addEventListener('click', () => {
+                    const ctx = this._climbDetailContext;
+                    if (!ctx || ctx.climbType !== 'boulder') return;
+                    const photo = this.findStartHoldsPhoto(ctx.climbType, ctx.climbId);
+                    if (photo) {
+                        this.openStartHoldsViewer();
+                        return;
+                    }
+                    if (this.isAdmin()) document.getElementById('climbStartHoldsFile')?.click();
+                });
+                document.getElementById('climbStartHoldsFile')?.addEventListener('change', (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) void this.uploadStartHoldsPhoto(file);
+                });
+                document.getElementById('climbStartHoldsDelete')?.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    void this.deleteStartHoldsPhoto();
+                });
+                document.getElementById('climbStartHoldsViewerClose')?.addEventListener('click', () => {
+                    this.closeStartHoldsViewer();
+                });
+                document.getElementById('climbStartHoldsViewer')?.addEventListener('click', (e) => {
+                    if (e.target.id === 'climbStartHoldsViewer') this.closeStartHoldsViewer();
+                });
                 document.getElementById('climbDetailEditBtn')?.addEventListener('click', () => {
                     const ctx = this._climbDetailContext;
                     if (!ctx) return;
@@ -17771,7 +17803,7 @@
                         .filter(Boolean);
                 }
                 return (climbPhotos || [])
-                    .filter(photoHasDisplayImage)
+                    .filter((photo) => photoHasDisplayImage(photo) && !isStartHoldsPhoto(photo))
                     .map((photo) => ({
                         photo,
                         climbType,
@@ -18073,6 +18105,111 @@
                 });
             }
 
+            findStartHoldsPhoto(climbType, climbId, photos) {
+                const list = photos || getPhotos();
+                return list.find((p) => (
+                    p.type === climbType
+                    && String(p.climbId) === String(climbId)
+                    && isStartHoldsPhoto(p)
+                    && photoHasDisplayImage(p)
+                )) || null;
+            }
+
+            renderClimbStartHolds(climbType, photos) {
+                const box = document.getElementById('climbStartHolds');
+                const img = document.getElementById('climbStartHoldsImage');
+                const delBtn = document.getElementById('climbStartHoldsDelete');
+                if (!box) return;
+                const ctx = this._climbDetailContext;
+                const isBoulder = climbType === 'boulder';
+                const photo = isBoulder && ctx
+                    ? this.findStartHoldsPhoto(climbType, ctx.climbId, photos)
+                    : null;
+                const show = isBoulder && (photo || this.isAdmin());
+                box.classList.toggle('hidden', !show);
+                box.classList.toggle('is-empty', !photo);
+                if (img) {
+                    if (photo) img.src = resolvePhotoDisplayUrl(photo.imageData);
+                    else img.removeAttribute('src');
+                }
+                if (delBtn) delBtn.classList.toggle('hidden', !photo);
+                this._startHoldsPhotoId = photo ? String(photo.id) : '';
+            }
+
+            openStartHoldsViewer() {
+                const ctx = this._climbDetailContext;
+                const photo = ctx ? this.findStartHoldsPhoto(ctx.climbType, ctx.climbId) : null;
+                const src = resolvePhotoDisplayUrl(photo?.imageData);
+                const viewer = document.getElementById('climbStartHoldsViewer');
+                const img = document.getElementById('climbStartHoldsViewerImage');
+                if (!viewer || !img || !src) return;
+                img.src = src;
+                viewer.classList.remove('hidden');
+                viewer.setAttribute('aria-hidden', 'false');
+            }
+
+            closeStartHoldsViewer() {
+                const viewer = document.getElementById('climbStartHoldsViewer');
+                const img = document.getElementById('climbStartHoldsViewerImage');
+                viewer?.classList.add('hidden');
+                viewer?.setAttribute('aria-hidden', 'true');
+                if (img) img.removeAttribute('src');
+            }
+
+            async uploadStartHoldsPhoto(file) {
+                if (!file || !this.requireAdmin('Фото стартовых зацепок')) return;
+                const ctx = this._climbDetailContext;
+                if (!ctx || ctx.climbType !== 'boulder') return;
+                setGlobalUiBusy(true, 'Загружаем фото старта…');
+                try {
+                    const dataUrl = await imageFileToUploadDataUrl(file, 'climb');
+                    const existing = this.findStartHoldsPhoto(ctx.climbType, ctx.climbId);
+                    if (existing?.id && Number.isFinite(Number(existing.id))) {
+                        await apiFetch(`/api/photos/${existing.id}`, { method: 'DELETE' });
+                    }
+                    await apiFetch('/api/photos', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            climb_type: 'boulder',
+                            route_id: null,
+                            boulder_id: Number(ctx.climbId),
+                            image_url: dataUrl,
+                            photo_role: 'start_holds',
+                            description: 'Стартовые зацепки',
+                            file_name: file.name || 'start-holds.jpg',
+                            mime_type: 'image/jpeg'
+                        })
+                    });
+                    const photos = await fetchClimbPhotosFromApi(ctx.climbType, ctx.climbId);
+                    this.renderClimbStartHolds(ctx.climbType, photos);
+                    this.showToast('Фото стартовых зацепок сохранено');
+                } catch (err) {
+                    this.showToast(err.message || 'Не удалось сохранить фото старта', true);
+                } finally {
+                    setGlobalUiBusy(false);
+                }
+            }
+
+            async deleteStartHoldsPhoto() {
+                if (!this.requireAdmin('Удаление фото старта')) return;
+                const ctx = this._climbDetailContext;
+                const photo = ctx ? this.findStartHoldsPhoto(ctx.climbType, ctx.climbId) : null;
+                if (!photo) return;
+                setGlobalUiBusy(true, 'Удаляем фото старта…');
+                try {
+                    await apiFetch(`/api/photos/${photo.id}`, { method: 'DELETE' });
+                    const photos = await fetchClimbPhotosFromApi(ctx.climbType, ctx.climbId);
+                    this.renderClimbStartHolds(ctx.climbType, photos);
+                    this.closeStartHoldsViewer();
+                    this.showToast('Фото стартовых зацепок удалено');
+                } catch (err) {
+                    this.showToast(err.message || 'Не удалось удалить фото старта', true);
+                } finally {
+                    setGlobalUiBusy(false);
+                }
+            }
+
             async showClimbDetailDialog(climbType, climbId, opts = {}) {
                 const idStr = String(climbId);
                 const openKey = `${climbType}:${idStr}`;
@@ -18196,6 +18333,7 @@
                     }
                 }
                 this.updateClimbDetailPhotoCounter();
+                this.renderClimbStartHolds(climbType, photos);
 
                 void this.refreshClimbDetailViewPanel(climbType, idStr).then(() => {
                     this.syncClimbDetailFooterActions();

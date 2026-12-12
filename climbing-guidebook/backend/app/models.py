@@ -190,6 +190,7 @@ class Photo(Base):
     mime_type: Mapped[Optional[str]] = mapped_column(String(128))
     file_size_bytes: Mapped[Optional[int]] = mapped_column(BigInteger().with_variant(Integer, "sqlite"))
     markup: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON)
+    photo_role: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 

@@ -30,6 +30,8 @@ def _validate_photo_payload(payload: schemas.PhotoCreate) -> None:
     else:
         if payload.boulder_id is None or payload.route_id is not None:
             raise HTTPException(status_code=400, detail="boulder_id required and route_id must be null")
+    if payload.photo_role == "start_holds" and payload.climb_type != "boulder":
+        raise HTTPException(status_code=400, detail="start_holds photo is only for boulders")
 
 
 def _resolve_climb_metadata(
@@ -96,6 +98,12 @@ def create_photo(
     assert_admin(user)
     _validate_photo_payload(payload)
     _, _, climb_name, climb_category = _resolve_climb_metadata(db, payload)
+    if payload.photo_role == "start_holds":
+        db.query(Photo).filter(
+            Photo.climb_type == "boulder",
+            Photo.boulder_id == payload.boulder_id,
+            Photo.photo_role == "start_holds",
+        ).delete(synchronize_session=False)
     data = payload.model_dump()
     data["uploaded_by"] = user.id
     data["climb_name"] = climb_name
