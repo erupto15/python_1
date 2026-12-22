@@ -960,6 +960,60 @@
             </div>
         </div>
 
+        <div class="tab-content" id="chats">
+            <div class="card chats-card">
+                <div class="chats-head">
+                    <h2 class="chats-title">Чаты</h2>
+                    <button type="button" class="chats-create-btn" id="chatsCreateBtn">+ Создать</button>
+                </div>
+                <div id="chatsGuestBlock" class="chats-guest hidden">
+                    <p>Войдите, чтобы писать личные сообщения и собирать чаты событий.</p>
+                    <button type="button" class="btn btn-primary" id="chatsLoginBtn">Войти</button>
+                </div>
+                <div id="chatsMainBlock" class="hidden">
+                    <label class="chats-search">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 16.5 20 20.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+                        <input type="search" id="chatsSearch" placeholder="Поиск" autocomplete="off">
+                    </label>
+                    <div class="chats-tabs" role="tablist" aria-label="Тип чатов">
+                        <button type="button" class="chats-tab active" data-chats-kind="personal" role="tab" aria-selected="true">Личные</button>
+                        <button type="button" class="chats-tab" data-chats-kind="event" role="tab" aria-selected="false">События</button>
+                    </div>
+                    <div id="chatsList" class="chats-list"></div>
+                </div>
+                <div id="chatsThread" class="chats-thread hidden">
+                    <div class="chats-thread-head">
+                        <button type="button" class="btn btn-ghost btn-small" id="chatsThreadBack">Назад</button>
+                        <strong id="chatsThreadTitle"></strong>
+                        <button type="button" class="btn btn-ghost btn-small hidden" id="chatsAddMemberBtn">Добавить</button>
+                    </div>
+                    <div id="chatsMessages" class="chats-messages"></div>
+                    <form id="chatsComposer" class="chats-composer">
+                        <input type="text" id="chatsMessageInput" maxlength="2000" placeholder="Сообщение" autocomplete="off">
+                        <button type="submit" class="btn btn-primary">Отправить</button>
+                    </form>
+                </div>
+                <div id="chatsCreatePanel" class="chats-create hidden">
+                    <div class="chats-thread-head">
+                        <button type="button" class="btn btn-ghost btn-small" id="chatsCreateBack">Назад</button>
+                        <strong id="chatsCreateTitle">Новый чат</strong>
+                    </div>
+                    <div class="chats-create-kinds" id="chatsCreateKinds">
+                        <button type="button" class="btn btn-secondary" data-chats-create="personal">Личный чат</button>
+                        <button type="button" class="btn btn-secondary" data-chats-create="event">Чат события</button>
+                    </div>
+                    <div id="chatsCreatePersonal" class="hidden">
+                        <input type="search" id="chatsPeopleSearch" class="chats-plain-input" placeholder="Имя скалолаза" autocomplete="off">
+                        <div id="chatsPeopleList" class="chats-list"></div>
+                    </div>
+                    <form id="chatsEventForm" class="hidden">
+                        <input type="text" id="chatsEventTitle" class="chats-plain-input" maxlength="80" placeholder="Название события">
+                        <button type="submit" class="btn btn-primary">Создать чат</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+
         <nav class="app-bottom-nav" id="appBottomNav" aria-label="Основная навигация">
             <button type="button" class="app-bottom-nav-btn active" data-app-nav="catalog" aria-current="page">
                 <i class="fas fa-sitemap" aria-hidden="true"></i>
@@ -968,6 +1022,10 @@
             <button type="button" class="app-bottom-nav-btn" data-app-nav="map">
                 <i class="fas fa-map-marked-alt" aria-hidden="true"></i>
                 <span>Карта</span>
+            </button>
+            <button type="button" class="app-bottom-nav-btn" data-app-nav="chats">
+                <svg class="app-bottom-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6.5A2.5 2.5 0 0 1 7.5 4h9A2.5 2.5 0 0 1 19 6.5v6A2.5 2.5 0 0 1 16.5 15H10l-4 3.2V15H7.5A2.5 2.5 0 0 1 5 12.5v-6Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+                <span>Чаты</span>
             </button>
             <button type="button" class="app-bottom-nav-btn" data-app-nav="profile">
                 <i class="fas fa-user" aria-hidden="true"></i>

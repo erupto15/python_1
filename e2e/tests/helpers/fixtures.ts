@@ -129,7 +129,7 @@ export async function waitForAppReady(page: Page): Promise<void> {
   await expect(page.locator('#appBottomNav')).toBeVisible();
 }
 
-export async function navTo(page: Page, tab: 'catalog' | 'map' | 'profile'): Promise<void> {
+export async function navTo(page: Page, tab: 'catalog' | 'map' | 'chats' | 'profile'): Promise<void> {
   await page.locator(`#appBottomNav [data-app-nav="${tab}"]`).click();
   await expect(page.locator(`#${tab}`)).toHaveClass(/\bactive\b/);
 }

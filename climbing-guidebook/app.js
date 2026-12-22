@@ -656,6 +656,7 @@
                 const nav = btn.dataset.appNav;
                 let active = false;
                 if (overlay === 'profile' && nav === 'profile') active = true;
+                else if (overlay === 'chats' && nav === 'chats') active = true;
                 else if (!overlay && catalogActive && nav === 'catalog') active = true;
                 else if (!overlay && mapActive && nav === 'map') active = true;
                 btn.classList.toggle('active', active);
@@ -6619,6 +6620,10 @@
                 window.syncOpenProfileButtonVisibility?.({ loggedIn });
                 if (document.getElementById('profile')?.classList.contains('active')) {
                     void this.renderProfileTab();
+                }
+                if (document.getElementById('chats')?.classList.contains('active')) {
+                    this.showChatsList();
+                    void this.renderChatsTab();
                 }
             }
 
@@ -13230,6 +13235,8 @@
                     this.openProfileTab();
                 } else if (tabId === 'ranking') {
                     this.openRankingTab();
+                } else if (tabId === 'chats') {
+                    this.openChatsTab();
                 }
             }
 
@@ -13238,6 +13245,8 @@
                 if (profile?.classList.contains('active')) return 'profile';
                 const ranking = document.getElementById('ranking');
                 if (ranking?.classList.contains('active')) return 'ranking';
+                const chats = document.getElementById('chats');
+                if (chats?.classList.contains('active')) return 'chats';
                 return null;
             }
 
@@ -13250,6 +13259,7 @@
             closeOverlayTab() {
                 const overlay = this.getOpenOverlayTabId();
                 if (!overlay) return false;
+                this.stopChatsPolling();
                 const tabId = this._lastMainTabBeforeOverlay || 'catalog';
                 this._lastMainTabBeforeOverlay = 'catalog';
                 document.querySelectorAll('.tab-content').forEach((c) => c.classList.remove('active'));
@@ -13266,6 +13276,7 @@
             }
 
             openProfileTab() {
+                this.stopChatsPolling();
                 if (!this.getOpenOverlayTabId()) this.rememberMainTabBeforeOverlay();
                 document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
                 document.querySelectorAll('.tab-content').forEach((c) => c.classList.remove('active'));
@@ -13279,6 +13290,7 @@
             }
 
             openRankingTab() {
+                this.stopChatsPolling();
                 if (!this.getOpenOverlayTabId()) this.rememberMainTabBeforeOverlay();
                 document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
                 document.querySelectorAll('.tab-content').forEach((c) => c.classList.remove('active'));
@@ -13287,6 +13299,300 @@
                 if (typeof window.syncMainTabChrome === 'function') window.syncMainTabChrome();
                 if (typeof window.syncTelegramMiniAppUi === 'function') {
                     window.syncTelegramMiniAppUi();
+                }
+            }
+
+            openChatsTab() {
+                if (!this.getOpenOverlayTabId()) this.rememberMainTabBeforeOverlay();
+                document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
+                document.querySelectorAll('.tab-content').forEach((c) => c.classList.remove('active'));
+                document.getElementById('chats')?.classList.add('active');
+                document.documentElement.classList.remove('app-shell-global-search-open');
+                this.showChatsList();
+                void this.renderChatsTab();
+                if (typeof window.syncMainTabChrome === 'function') window.syncMainTabChrome();
+                if (typeof window.syncTelegramMiniAppUi === 'function') {
+                    window.syncTelegramMiniAppUi();
+                }
+            }
+
+            stopChatsPolling() {
+                if (this._chatsPoll) {
+                    clearInterval(this._chatsPoll);
+                    this._chatsPoll = null;
+                }
+            }
+
+            showChatsList() {
+                this.stopChatsPolling();
+                this._openChatId = null;
+                document.getElementById('chatsThread')?.classList.add('hidden');
+                document.getElementById('chatsCreatePanel')?.classList.add('hidden');
+                const guest = !this.isLoggedIn();
+                document.getElementById('chatsGuestBlock')?.classList.toggle('hidden', !guest);
+                document.getElementById('chatsMainBlock')?.classList.toggle('hidden', guest);
+                document.getElementById('chatsCreateBtn')?.classList.toggle('hidden', guest);
+            }
+
+            async renderChatsTab() {
+                if (!this.isLoggedIn()) {
+                    this.showChatsList();
+                    return;
+                }
+                const kind = this._chatsKind || 'personal';
+                const q = (document.getElementById('chatsSearch')?.value || '').trim();
+                const list = document.getElementById('chatsList');
+                if (!list) return;
+                try {
+                    const rows = await apiFetchDirect(`/api/chats?kind=${encodeURIComponent(kind)}&q=${encodeURIComponent(q)}`);
+                    if (!rows.length) {
+                        const empty = q
+                            ? 'Ничего не найдено'
+                            : (kind === 'event' ? 'Чатов событий пока нет' : 'Личных чатов пока нет');
+                        list.innerHTML = `<p class="chats-empty">${empty}</p>`;
+                        return;
+                    }
+                    list.innerHTML = rows.map((row) => {
+                        const members = Number(row.member_count) || 1;
+                        const memberWord = members % 10 === 1 && members % 100 !== 11
+                            ? 'участник'
+                            : (members % 10 >= 2 && members % 10 <= 4 && (members % 100 < 12 || members % 100 > 14) ? 'участника' : 'участников');
+                        const preview = row.last_message || (kind === 'event' ? `${members} ${memberWord}` : 'Нет сообщений');
+                        return `
+                        <button type="button" class="chats-row" data-chat-id="${this.escapeHtml(row.id)}">
+                            <strong>${this.escapeHtml(row.title)}</strong>
+                            <span>${this.escapeHtml(preview)}</span>
+                        </button>`;
+                    }).join('');
+                } catch (err) {
+                    list.innerHTML = `<p class="chats-empty">${this.escapeHtml(err.message || 'Не удалось загрузить чаты')}</p>`;
+                }
+            }
+
+            async openChatThread(chatId, title, kind) {
+                this._openChatId = chatId;
+                this._openChatKind = kind;
+                this._chatLastId = 0;
+                document.getElementById('chatsMainBlock')?.classList.add('hidden');
+                document.getElementById('chatsCreatePanel')?.classList.add('hidden');
+                document.getElementById('chatsThread')?.classList.remove('hidden');
+                const titleEl = document.getElementById('chatsThreadTitle');
+                if (titleEl) titleEl.textContent = title || 'Чат';
+                document.getElementById('chatsAddMemberBtn')?.classList.toggle('hidden', kind !== 'event');
+                const box = document.getElementById('chatsMessages');
+                if (box) box.innerHTML = '';
+                await this.loadChatMessages(true);
+                this.stopChatsPolling();
+                this._chatsPoll = setInterval(() => { void this.loadChatMessages(false); }, 4000);
+            }
+
+            async loadChatMessages(reset) {
+                if (!this._openChatId) return;
+                const after = reset ? 0 : (this._chatLastId || 0);
+                try {
+                    const rows = await apiFetchDirect(`/api/chats/${encodeURIComponent(this._openChatId)}/messages?after_id=${after}`);
+                    const box = document.getElementById('chatsMessages');
+                    if (!box || !rows.length) return;
+                    if (reset) box.innerHTML = '';
+                    rows.forEach((msg) => {
+                        this._chatLastId = Math.max(this._chatLastId || 0, msg.id);
+                        const bubble = document.createElement('div');
+                        bubble.className = 'chats-bubble' + (msg.mine ? ' mine' : '');
+                        bubble.innerHTML = `<small>${this.escapeHtml(msg.display_name)}</small>${this.escapeHtml(msg.body)}`;
+                        box.appendChild(bubble);
+                    });
+                    box.scrollTop = box.scrollHeight;
+                } catch (err) {
+                    this.showToast(err.message || 'Не удалось загрузить сообщения', true);
+                }
+            }
+
+            async searchChatPeople(query, targetId, onPick) {
+                const box = document.getElementById(targetId);
+                if (!box) return;
+                try {
+                    const rows = await apiFetchDirect(`/api/chats/people?q=${encodeURIComponent(query || '')}`);
+                    if (!rows.length) {
+                        box.innerHTML = '<p class="chats-empty">Никого не нашли</p>';
+                        return;
+                    }
+                    box.innerHTML = rows.map((row) => `
+                        <button type="button" class="chats-row" data-person-id="${this.escapeHtml(row.id)}">
+                            <strong>${this.escapeHtml(row.display_name)}</strong>
+                        </button>
+                    `).join('');
+                    box.querySelectorAll('[data-person-id]').forEach((btn) => {
+                        btn.addEventListener('click', () => onPick(btn.dataset.personId, btn.textContent.trim()));
+                    });
+                } catch (err) {
+                    box.innerHTML = `<p class="chats-empty">${this.escapeHtml(err.message || 'Ошибка поиска')}</p>`;
+                }
+            }
+
+            setupChatsUi() {
+                document.getElementById('chatsLoginBtn')?.addEventListener('click', () => this.openAuthDialog('login'));
+                document.getElementById('chatsCreateBtn')?.addEventListener('click', () => {
+                    if (!this.requireLoginForAction()) return;
+                    this._chatAddMode = false;
+                    document.getElementById('chatsMainBlock')?.classList.add('hidden');
+                    document.getElementById('chatsThread')?.classList.add('hidden');
+                    document.getElementById('chatsCreatePanel')?.classList.remove('hidden');
+                    document.getElementById('chatsCreateKinds')?.classList.remove('hidden');
+                    document.getElementById('chatsCreatePersonal')?.classList.add('hidden');
+                    document.getElementById('chatsEventForm')?.classList.add('hidden');
+                    const title = document.getElementById('chatsCreateTitle');
+                    if (title) title.textContent = 'Новый чат';
+                });
+                document.getElementById('chatsCreateBack')?.addEventListener('click', () => {
+                    if (this._chatAddMode && this._openChatId) {
+                        this._chatAddMode = false;
+                        document.getElementById('chatsCreatePanel')?.classList.add('hidden');
+                        document.getElementById('chatsThread')?.classList.remove('hidden');
+                        return;
+                    }
+                    this.showChatsList();
+                    void this.renderChatsTab();
+                });
+                document.getElementById('chatsThreadBack')?.addEventListener('click', () => {
+                    this.showChatsList();
+                    void this.renderChatsTab();
+                });
+                document.querySelectorAll('[data-chats-kind]').forEach((btn) => {
+                    btn.addEventListener('click', () => {
+                        this._chatsKind = btn.dataset.chatsKind;
+                        document.querySelectorAll('[data-chats-kind]').forEach((other) => {
+                            const on = other === btn;
+                            other.classList.toggle('active', on);
+                            other.setAttribute('aria-selected', on ? 'true' : 'false');
+                        });
+                        void this.renderChatsTab();
+                    });
+                });
+                document.getElementById('chatsSearch')?.addEventListener('input', () => {
+                    clearTimeout(this._chatsSearchTimer);
+                    this._chatsSearchTimer = setTimeout(() => { void this.renderChatsTab(); }, 200);
+                });
+                document.getElementById('chatsList')?.addEventListener('click', (e) => {
+                    const row = e.target.closest('[data-chat-id]');
+                    if (!row) return;
+                    const title = row.querySelector('strong')?.textContent || 'Чат';
+                    void this.openChatThread(row.dataset.chatId, title, this._chatsKind || 'personal');
+                });
+                document.querySelectorAll('[data-chats-create]').forEach((btn) => {
+                    btn.addEventListener('click', () => {
+                        const kind = btn.dataset.chatsCreate;
+                        document.getElementById('chatsCreateKinds')?.classList.add('hidden');
+                        document.getElementById('chatsCreatePersonal')?.classList.toggle('hidden', kind !== 'personal');
+                        document.getElementById('chatsEventForm')?.classList.toggle('hidden', kind !== 'event');
+                        const title = document.getElementById('chatsCreateTitle');
+                        if (title) title.textContent = kind === 'event' ? 'Чат события' : 'Личный чат';
+                        if (kind === 'personal') {
+                            const peopleSearch = document.getElementById('chatsPeopleSearch');
+                            if (peopleSearch) peopleSearch.value = '';
+                            void this.searchChatPeople('', 'chatsPeopleList', (id, name) => {
+                                void this.startPersonalChat(id, name);
+                            });
+                        }
+                    });
+                });
+                document.getElementById('chatsPeopleSearch')?.addEventListener('input', (e) => {
+                    const pick = this._chatAddMode
+                        ? (id) => { void this.addChatMember(id); }
+                        : (id, name) => { void this.startPersonalChat(id, name); };
+                    void this.searchChatPeople(e.target.value, 'chatsPeopleList', pick);
+                });
+                document.getElementById('chatsEventForm')?.addEventListener('submit', (e) => {
+                    e.preventDefault();
+                    void this.createEventChat();
+                });
+                document.getElementById('chatsComposer')?.addEventListener('submit', (e) => {
+                    e.preventDefault();
+                    void this.sendChatMessage();
+                });
+                document.getElementById('chatsAddMemberBtn')?.addEventListener('click', () => {
+                    this._chatAddMode = true;
+                    document.getElementById('chatsThread')?.classList.add('hidden');
+                    document.getElementById('chatsCreatePanel')?.classList.remove('hidden');
+                    document.getElementById('chatsCreateKinds')?.classList.add('hidden');
+                    document.getElementById('chatsEventForm')?.classList.add('hidden');
+                    document.getElementById('chatsCreatePersonal')?.classList.remove('hidden');
+                    const title = document.getElementById('chatsCreateTitle');
+                    if (title) title.textContent = 'Добавить в чат';
+                    const peopleSearch = document.getElementById('chatsPeopleSearch');
+                    if (peopleSearch) peopleSearch.value = '';
+                    void this.searchChatPeople('', 'chatsPeopleList', (id) => { void this.addChatMember(id); });
+                });
+            }
+
+            async startPersonalChat(userId, name) {
+                try {
+                    const chat = await apiFetchDirect('/api/chats/personal', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ user_id: userId }),
+                    });
+                    this._chatsKind = 'personal';
+                    await this.openChatThread(chat.id, chat.title || name, 'personal');
+                } catch (err) {
+                    this.showToast(err.message || 'Не удалось открыть чат', true);
+                }
+            }
+
+            async createEventChat() {
+                const title = (document.getElementById('chatsEventTitle')?.value || '').trim();
+                if (!title) {
+                    this.showToast('Укажите название события', true);
+                    return;
+                }
+                try {
+                    const chat = await apiFetchDirect('/api/chats/event', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ title }),
+                    });
+                    this._chatsKind = 'event';
+                    document.querySelectorAll('[data-chats-kind]').forEach((btn) => {
+                        const on = btn.dataset.chatsKind === 'event';
+                        btn.classList.toggle('active', on);
+                        btn.setAttribute('aria-selected', on ? 'true' : 'false');
+                    });
+                    await this.openChatThread(chat.id, chat.title, 'event');
+                } catch (err) {
+                    this.showToast(err.message || 'Не удалось создать чат', true);
+                }
+            }
+
+            async addChatMember(userId) {
+                if (!this._openChatId) return;
+                try {
+                    await apiFetchDirect(`/api/chats/${encodeURIComponent(this._openChatId)}/members`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ user_id: userId }),
+                    });
+                    this._chatAddMode = false;
+                    document.getElementById('chatsCreatePanel')?.classList.add('hidden');
+                    document.getElementById('chatsThread')?.classList.remove('hidden');
+                    this.showToast('Участник добавлен');
+                } catch (err) {
+                    this.showToast(err.message || 'Не удалось добавить', true);
+                }
+            }
+
+            async sendChatMessage() {
+                const input = document.getElementById('chatsMessageInput');
+                const body = (input?.value || '').trim();
+                if (!body || !this._openChatId) return;
+                try {
+                    await apiFetchDirect(`/api/chats/${encodeURIComponent(this._openChatId)}/messages`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ body }),
+                    });
+                    if (input) input.value = '';
+                    await this.loadChatMessages(false);
+                } catch (err) {
+                    this.showToast(err.message || 'Не удалось отправить', true);
                 }
             }
 
@@ -15990,6 +16296,7 @@
 
             async activateMainTab(tabId, { clickedBtn = null } = {}) {
                 if (!tabId) return;
+                this.stopChatsPolling();
                 document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
                 document.querySelectorAll('.tab-content').forEach((c) => c.classList.remove('active'));
                 const tabBtn = clickedBtn || document.querySelector(`.tab-btn[data-tab="${tabId}"]`);
@@ -16037,11 +16344,17 @@
                     this.openProfileTab();
                     return;
                 }
+                if (navId === 'chats') {
+                    this.openChatsTab();
+                    return;
+                }
                 if (this.getOpenOverlayTabId()) {
                     this._lastMainTabBeforeOverlay = navId;
                 }
+                this.stopChatsPolling();
                 document.getElementById('profile')?.classList.remove('active');
                 document.getElementById('ranking')?.classList.remove('active');
+                document.getElementById('chats')?.classList.remove('active');
                 const openingMap = navId === 'map' && !document.getElementById('map')?.classList.contains('active');
                 if (openingMap) {
                     this.mapCatalogScope = null;
@@ -16085,6 +16398,7 @@
 
             setupEventListeners() {
                 this.setupAuthEventListeners();
+                this.setupChatsUi();
                 document.getElementById('mapDrillBackBtn')?.addEventListener('click', (e) => {
                     e.preventDefault();
                     this.stepBackFromMap();

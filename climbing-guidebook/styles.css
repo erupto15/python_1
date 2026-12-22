@@ -10993,7 +10993,8 @@
         html.app-shell #catalog > .card,
         html.app-shell #map > .card,
         html.app-shell #profile > .card,
-        html.app-shell #ranking > .card {
+        html.app-shell #ranking > .card,
+        html.app-shell #chats > .card {
             background: transparent;
             border: none;
             box-shadow: none;
@@ -11328,9 +11329,195 @@
             -webkit-tap-highlight-color: transparent;
         }
 
-        .app-bottom-nav-btn i {
+        .app-bottom-nav-btn i,
+        .app-bottom-nav-icon {
             font-size: 18px;
             line-height: 1;
+            width: 22px;
+            height: 22px;
+        }
+
+        .chats-card {
+            min-height: calc(100dvh - 140px);
+        }
+
+        .chats-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            margin-bottom: 14px;
+        }
+
+        .chats-title {
+            margin: 0;
+            font-size: 28px;
+            font-weight: 750;
+        }
+
+        .chats-create-btn {
+            border: 0;
+            border-radius: 999px;
+            padding: 8px 14px;
+            background: color-mix(in srgb, var(--primary-color) 14%, transparent);
+            color: var(--primary-color);
+            font: inherit;
+            font-weight: 700;
+            cursor: pointer;
+        }
+
+        .chats-search {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 12px;
+            padding: 10px 12px;
+            border-radius: 14px;
+            background: color-mix(in srgb, var(--light-text) 8%, transparent);
+            color: var(--light-text);
+        }
+
+        .chats-search svg {
+            width: 18px;
+            height: 18px;
+            flex: 0 0 auto;
+        }
+
+        .chats-search input,
+        .chats-plain-input,
+        .chats-composer input {
+            width: 100%;
+            border: 0;
+            background: transparent;
+            color: inherit;
+            font: inherit;
+            outline: none;
+        }
+
+        .chats-plain-input {
+            margin: 8px 0 12px;
+            padding: 10px 12px;
+            border-radius: 12px;
+            background: color-mix(in srgb, var(--light-text) 8%, transparent);
+        }
+
+        .chats-tabs {
+            display: flex;
+            gap: 8px;
+            margin-bottom: 18px;
+        }
+
+        .chats-tab {
+            border: 0;
+            border-radius: 999px;
+            padding: 8px 16px;
+            background: color-mix(in srgb, var(--light-text) 8%, transparent);
+            color: var(--text-color, inherit);
+            font: inherit;
+            font-weight: 650;
+            cursor: pointer;
+        }
+
+        .chats-tab.active {
+            background: var(--card-bg);
+            color: var(--text-color);
+            box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+        }
+
+        .chats-list {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .chats-empty {
+            margin: 72px 0 0;
+            text-align: center;
+            color: var(--light-text);
+        }
+
+        .chats-row {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 2px;
+            width: 100%;
+            padding: 12px;
+            border: 0;
+            border-radius: 14px;
+            background: color-mix(in srgb, var(--light-text) 7%, transparent);
+            color: inherit;
+            text-align: left;
+            font: inherit;
+            cursor: pointer;
+        }
+
+        .chats-row span {
+            color: var(--light-text);
+            font-size: 13px;
+        }
+
+        .chats-thread-head {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 12px;
+        }
+
+        .chats-thread-head strong {
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+
+        .chats-messages {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            min-height: 220px;
+            max-height: calc(100dvh - 280px);
+            overflow: auto;
+            margin-bottom: 12px;
+        }
+
+        .chats-bubble {
+            max-width: 82%;
+            padding: 8px 10px;
+            border-radius: 14px;
+            background: color-mix(in srgb, var(--light-text) 10%, transparent);
+        }
+
+        .chats-bubble.mine {
+            align-self: flex-end;
+            background: color-mix(in srgb, var(--primary-color) 18%, transparent);
+        }
+
+        .chats-bubble small {
+            display: block;
+            margin-bottom: 2px;
+            color: var(--light-text);
+            font-size: 11px;
+        }
+
+        .chats-composer {
+            display: flex;
+            gap: 8px;
+        }
+
+        .chats-composer input {
+            padding: 10px 12px;
+            border-radius: 12px;
+            background: color-mix(in srgb, var(--light-text) 8%, transparent);
+        }
+
+        .chats-create-kinds {
+            display: flex;
+            gap: 8px;
+            margin-bottom: 8px;
+        }
+
+        .chats-guest {
+            padding: 28px 8px;
+            text-align: center;
         }
 
         .app-bottom-nav-btn.active {

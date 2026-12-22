@@ -627,6 +627,46 @@ class AssistantDraft(BaseModel):
     note: Optional[str] = None
 
 
+class ChatPersonRead(BaseModel):
+    id: str
+    display_name: str
+
+
+class ChatThreadRead(BaseModel):
+    id: str
+    kind: Literal["personal", "event"]
+    title: str
+    last_message: str = ""
+    last_at: Optional[datetime] = None
+    member_count: int = 0
+
+
+class ChatPersonalCreate(BaseModel):
+    user_id: str = Field(min_length=1, max_length=36)
+
+
+class ChatEventCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=80)
+
+
+class ChatMemberAdd(BaseModel):
+    user_id: str = Field(min_length=1, max_length=36)
+
+
+class ChatMessageCreate(BaseModel):
+    body: str = Field(min_length=1, max_length=2000)
+
+
+class ChatMessageRead(BaseModel):
+    id: int
+    thread_id: str
+    user_id: str
+    display_name: str
+    body: str
+    created_at: datetime
+    mine: bool = False
+
+
 class AssistantSearchQuery(BaseModel):
     query: str = ""
     kind_hint: Optional[AssistantKind] = None

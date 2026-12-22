@@ -13,8 +13,8 @@ test.describe('boot', () => {
 
     expect(await page.evaluate(() => (window as any).app?.constructor?.name)).toBe('ClimbingApp');
     const nav = page.locator('#appBottomNav');
-    await expect(nav.locator('[data-app-nav]')).toHaveCount(3);
-    for (const tab of ['catalog', 'map', 'profile']) {
+    await expect(nav.locator('[data-app-nav]')).toHaveCount(4);
+    for (const tab of ['catalog', 'map', 'chats', 'profile']) {
       await expect(nav.locator(`[data-app-nav="${tab}"]`)).toBeVisible();
     }
     await expect(nav.locator('[data-app-nav="catalog"]')).toHaveAttribute('aria-current', 'page');
