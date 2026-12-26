@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
     <script>
         (function () {
             var blockPagePinch = function (e) {
@@ -429,6 +429,10 @@
                                 <span class="app-menu-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="8" cy="7" r="2.2" fill="currentColor"/><circle cx="15" cy="12" r="2.2" fill="currentColor"/><circle cx="10" cy="17" r="2.2" fill="currentColor"/></svg></span>
                                 <span>Фильтры</span>
                             </button>
+                            <button type="button" class="app-menu-item" data-app-menu="documents" role="menuitem">
+                                <span class="app-menu-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3.5h7.2L19 8.3V20a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 6 20V5A1.5 1.5 0 0 1 7.5 3.5z"/><path d="M14 3.5V8h5"/><path d="M9 12h6M9 16h6"/></svg></span>
+                                <span>Документы</span>
+                            </button>
                         </div>
                     </div>
                 </div>
@@ -774,6 +778,7 @@
                         <button type="button" class="btn btn-primary auth-btn-lg" id="profileRegisterBtn">Регистрация</button>
                         <button type="button" class="btn btn-secondary auth-btn-lg" id="profileLoginBtn">Вход</button>
                     </div>
+                    <p class="profile-legal-links"><a href="/legal/">Документы</a></p>
                 </div>
                 <div id="profileUserBlock" class="hidden">
                     <div class="profile-header">
@@ -789,8 +794,10 @@
                         <button type="button" class="btn btn-ghost btn-small" id="profileLogoutBtn"><i class="fas fa-sign-out-alt" aria-hidden="true"></i> Выйти</button>
                     </div>
                     <div class="profile-stats-grid" id="profileStatsGrid"></div>
+                    <section class="profile-style-rings" id="profileStyleRings" aria-label="Стили пролазов"></section>
                     <section class="profile-activity" id="profileActivityChart" aria-label="Активность по дням"></section>
                     <button type="button" class="btn btn-ghost profile-change-password-btn" id="profileChangePasswordBtn"><i class="fas fa-key" aria-hidden="true"></i> Сменить пароль</button>
+                    <p class="profile-legal-links"><a href="/legal/">Документы</a> · <a href="/legal/delete-account.html">Удаление аккаунта</a></p>
                 </div>
         </div>
     </div>
@@ -988,10 +995,30 @@
                         <button type="button" class="btn btn-ghost btn-small hidden" id="chatsAddMemberBtn">Добавить</button>
                     </div>
                     <div id="chatsMessages" class="chats-messages"></div>
-                    <form id="chatsComposer" class="chats-composer">
-                        <input type="text" id="chatsMessageInput" maxlength="2000" placeholder="Сообщение" autocomplete="off">
-                        <button type="submit" class="btn btn-primary">Отправить</button>
-                    </form>
+                    <div class="chats-composer-wrap">
+                        <div id="chatsEmojiPicker" class="chats-emoji-picker hidden" role="listbox" aria-label="Смайлики"></div>
+                        <div id="chatsAttachPreview" class="chats-attach-preview hidden"></div>
+                        <form id="chatsComposer" class="chats-composer">
+                            <button type="button" class="chats-attach-btn" id="chatsAttachBtn" aria-label="Прикрепить файл">
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path d="M8.6 12.7 15.4 5.9a3.05 3.05 0 0 1 4.3 4.3l-8.7 8.7a4.55 4.55 0 0 1-6.4-6.4l8.9-8.9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                                </svg>
+                            </button>
+                            <input type="file" id="chatsAttachInput" class="hidden" multiple accept="image/*,.heic,.heif,.arw,image/heic,image/heif,image/x-sony-arw,video/*,.mov,.m4v,.3gp,.mp4,.webm,.avi,.mkv">
+                            <div class="chats-input-wrap">
+                                <input type="text" id="chatsMessageInput" maxlength="2000" placeholder="Сообщение" autocomplete="off">
+                                <button type="button" class="chats-emoji-btn" id="chatsEmojiBtn" aria-label="Смайлики" aria-expanded="false" aria-controls="chatsEmojiPicker">
+                                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                                        <circle cx="12" cy="12" r="8.25" fill="none" stroke="currentColor" stroke-width="1.8"/>
+                                        <circle cx="9.1" cy="10.2" r="1.05" fill="currentColor"/>
+                                        <circle cx="14.9" cy="10.2" r="1.05" fill="currentColor"/>
+                                        <path d="M8.4 14.1c.9 1.35 2.15 2.05 3.6 2.05s2.7-.7 3.6-2.05" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                                    </svg>
+                                </button>
+                            </div>
+                            <button type="submit" class="btn btn-primary">Отправить</button>
+                        </form>
+                    </div>
                 </div>
                 <div id="chatsCreatePanel" class="chats-create hidden">
                     <div class="chats-thread-head">
@@ -1674,6 +1701,7 @@
                         <input type="password" class="form-input" id="authRegisterPassword2" name="new-password-repeat" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="128" enterkeyhint="go">
                     </div>
                     <label class="auth-remember"><input type="checkbox" id="authRegisterRemember" checked> <span>Запомнить меня на этом устройстве</span></label>
+                    <p class="auth-legal-note">Документы сервиса: <a href="/legal/privacy.html" target="_blank" rel="noopener">политика конфиденциальности</a>, <a href="/legal/consent-processing.html" target="_blank" rel="noopener">согласие на обработку данных</a>, <a href="/legal/consent-dissemination.html" target="_blank" rel="noopener">согласие на распространение данных</a>, <a href="/legal/offer.html" target="_blank" rel="noopener">соглашение</a>.</p>
                     <p class="auth-form-error hidden" id="authRegisterError" role="alert"></p>
                     <button type="submit" class="btn btn-primary auth-btn-lg auth-submit-btn" id="authRegisterSubmitBtn" data-idle-text="Зарегистрироваться" data-busy-text="Регистрация…">Зарегистрироваться</button>
                     <p class="auth-switch">Уже есть аккаунт? <button type="button" class="auth-link-btn" id="authRegisterToLoginBtn">Войти</button></p>

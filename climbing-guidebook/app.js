@@ -652,6 +652,10 @@
             const mapActive = !!document.getElementById('map')?.classList.contains('active');
             root.classList.toggle('app-shell-map-tab', !!mapActive && !overlay);
             root.classList.toggle('app-shell-catalog-tab', !!catalogActive && !overlay);
+            root.classList.toggle('app-shell-chats-tab', overlay === 'chats');
+            if (app && typeof app.syncChatsChrome === 'function') {
+                app.syncChatsChrome();
+            }
             document.querySelectorAll('.app-bottom-nav-btn').forEach((btn) => {
                 const nav = btn.dataset.appNav;
                 let active = false;
@@ -13323,15 +13327,28 @@
                 }
             }
 
+            syncChatsChrome() {
+                const chatsActive = !!document.getElementById('chats')?.classList.contains('active');
+                const threadOpen = chatsActive && !document.getElementById('chatsThread')?.classList.contains('hidden');
+                const createOpen = chatsActive && !document.getElementById('chatsCreatePanel')?.classList.contains('hidden');
+                const root = document.documentElement;
+                root.classList.toggle('app-shell-chats-tab', chatsActive);
+                root.classList.toggle('chats-thread-open', !!threadOpen);
+                root.classList.toggle('chats-create-open', !!createOpen);
+            }
+
             showChatsList() {
                 this.stopChatsPolling();
                 this._openChatId = null;
+                this.closeChatEmojiPicker();
+                this.clearChatAttachDraft();
                 document.getElementById('chatsThread')?.classList.add('hidden');
                 document.getElementById('chatsCreatePanel')?.classList.add('hidden');
                 const guest = !this.isLoggedIn();
                 document.getElementById('chatsGuestBlock')?.classList.toggle('hidden', !guest);
                 document.getElementById('chatsMainBlock')?.classList.toggle('hidden', guest);
                 document.getElementById('chatsCreateBtn')?.classList.toggle('hidden', guest);
+                this.syncChatsChrome();
             }
 
             async renderChatsTab() {
@@ -13373,9 +13390,11 @@
                 this._openChatId = chatId;
                 this._openChatKind = kind;
                 this._chatLastId = 0;
+                this.clearChatAttachDraft();
                 document.getElementById('chatsMainBlock')?.classList.add('hidden');
                 document.getElementById('chatsCreatePanel')?.classList.add('hidden');
                 document.getElementById('chatsThread')?.classList.remove('hidden');
+                this.syncChatsChrome();
                 const titleEl = document.getElementById('chatsThreadTitle');
                 if (titleEl) titleEl.textContent = title || 'Чат';
                 document.getElementById('chatsAddMemberBtn')?.classList.toggle('hidden', kind !== 'event');
@@ -13398,7 +13417,7 @@
                         this._chatLastId = Math.max(this._chatLastId || 0, msg.id);
                         const bubble = document.createElement('div');
                         bubble.className = 'chats-bubble' + (msg.mine ? ' mine' : '');
-                        bubble.innerHTML = `<small>${this.escapeHtml(msg.display_name)}</small>${this.escapeHtml(msg.body)}`;
+                        bubble.innerHTML = `<small>${this.escapeHtml(msg.display_name)}</small>${this.escapeHtml(msg.body)}${this.renderChatMessageAttachments(msg.attachments)}`;
                         box.appendChild(bubble);
                     });
                     box.scrollTop = box.scrollHeight;
@@ -13437,6 +13456,7 @@
                     document.getElementById('chatsMainBlock')?.classList.add('hidden');
                     document.getElementById('chatsThread')?.classList.add('hidden');
                     document.getElementById('chatsCreatePanel')?.classList.remove('hidden');
+                    this.syncChatsChrome();
                     document.getElementById('chatsCreateKinds')?.classList.remove('hidden');
                     document.getElementById('chatsCreatePersonal')?.classList.add('hidden');
                     document.getElementById('chatsEventForm')?.classList.add('hidden');
@@ -13448,6 +13468,7 @@
                         this._chatAddMode = false;
                         document.getElementById('chatsCreatePanel')?.classList.add('hidden');
                         document.getElementById('chatsThread')?.classList.remove('hidden');
+                        this.syncChatsChrome();
                         return;
                     }
                     this.showChatsList();
@@ -13508,6 +13529,17 @@
                 document.getElementById('chatsComposer')?.addEventListener('submit', (e) => {
                     e.preventDefault();
                     void this.sendChatMessage();
+                });
+                this.bindChatEmojiPicker();
+                this.bindChatAttachPicker();
+                const chatInput = document.getElementById('chatsMessageInput');
+                chatInput?.addEventListener('focus', () => {
+                    this.syncKeyboardInset();
+                    document.body.scrollTop = 0;
+                    window.scrollTo(0, 0);
+                });
+                chatInput?.addEventListener('blur', () => {
+                    this.syncKeyboardInset();
                 });
                 document.getElementById('chatsAddMemberBtn')?.addEventListener('click', () => {
                     this._chatAddMode = true;
@@ -13579,17 +13611,198 @@
                 }
             }
 
+            chatEmojiList() {
+                return [
+                    '😀', '😁', '😂', '🤣', '😊', '😍', '😘', '😜',
+                    '🤗', '🤔', '😎', '🥳', '😅', '😢', '😭', '😡',
+                    '👍', '👎', '👏', '🙌', '🙏', '💪', '✌️', '🤝',
+                    '🔥', '⭐', '❤️', '💯', '✅', '❌', '⚡', '🎉',
+                    '🧗', '⛰️', '🪨', '🏕️', '☀️', '🌧️', '❄️', '🌙'
+                ];
+            }
+
+            bindChatEmojiPicker() {
+                const btn = document.getElementById('chatsEmojiBtn');
+                const picker = document.getElementById('chatsEmojiPicker');
+                if (!btn || !picker || btn.dataset.bound === '1') return;
+                btn.dataset.bound = '1';
+                picker.innerHTML = this.chatEmojiList().map((emoji) => (
+                    `<button type="button" class="chats-emoji-option" data-chat-emoji="${emoji}" aria-label="${emoji}">${emoji}</button>`
+                )).join('');
+                btn.addEventListener('click', () => {
+                    this.toggleChatEmojiPicker();
+                });
+                picker.addEventListener('click', (e) => {
+                    const option = e.target.closest('[data-chat-emoji]');
+                    if (!option) return;
+                    this.insertChatEmoji(option.getAttribute('data-chat-emoji') || '');
+                });
+                document.addEventListener('click', (e) => {
+                    if (picker.classList.contains('hidden')) return;
+                    if (e.target.closest('#chatsEmojiPicker, #chatsEmojiBtn, #chatsMessageInput')) return;
+                    this.closeChatEmojiPicker();
+                });
+            }
+
+            toggleChatEmojiPicker() {
+                const picker = document.getElementById('chatsEmojiPicker');
+                const btn = document.getElementById('chatsEmojiBtn');
+                if (!picker || !btn) return;
+                const open = picker.classList.contains('hidden');
+                picker.classList.toggle('hidden', !open);
+                btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+            }
+
+            closeChatEmojiPicker() {
+                document.getElementById('chatsEmojiPicker')?.classList.add('hidden');
+                document.getElementById('chatsEmojiBtn')?.setAttribute('aria-expanded', 'false');
+            }
+
+            insertChatEmoji(emoji) {
+                const input = document.getElementById('chatsMessageInput');
+                if (!input || !emoji) return;
+                const start = input.selectionStart ?? input.value.length;
+                const end = input.selectionEnd ?? input.value.length;
+                const next = `${input.value.slice(0, start)}${emoji}${input.value.slice(end)}`;
+                if (next.length > (input.maxLength || 2000)) return;
+                input.value = next;
+                const pos = start + emoji.length;
+                input.focus();
+                input.setSelectionRange(pos, pos);
+            }
+
+            renderChatMessageAttachments(attachments) {
+                const items = Array.isArray(attachments) ? attachments : [];
+                if (!items.length) return '';
+                const html = items.map((item) => {
+                    const src = this.escapeHtml(resolvePublicMediaUrl(item.file_url));
+                    if (!src) return '';
+                    if (item.media_kind === 'video') {
+                        return `<video controls playsinline preload="metadata" src="${src}"></video>`;
+                    }
+                    return `<img src="${src}" alt="${this.escapeHtml(item.file_name || 'Фото')}">`;
+                }).join('');
+                return html ? `<div class="chats-bubble-attachments">${html}</div>` : '';
+            }
+
+            bindChatAttachPicker() {
+                const btn = document.getElementById('chatsAttachBtn');
+                const input = document.getElementById('chatsAttachInput');
+                const preview = document.getElementById('chatsAttachPreview');
+                if (!btn || !input || btn.dataset.bound === '1') return;
+                btn.dataset.bound = '1';
+                btn.addEventListener('click', () => {
+                    this.closeChatEmojiPicker();
+                    input.click();
+                });
+                input.addEventListener('change', (e) => {
+                    void this.onChatAttachSelected(e);
+                });
+                preview?.addEventListener('click', (e) => {
+                    const removeBtn = e.target.closest('[data-action="remove-chat-draft"]');
+                    if (!removeBtn) return;
+                    const idx = Number(removeBtn.dataset.index);
+                    if (!Number.isFinite(idx)) return;
+                    this._chatDraftAttachments = (this._chatDraftAttachments || []).filter((_, i) => i !== idx);
+                    this.renderChatAttachPreview();
+                });
+            }
+
+            clearChatAttachDraft() {
+                this._chatDraftAttachments = [];
+                const input = document.getElementById('chatsAttachInput');
+                if (input) input.value = '';
+                this.renderChatAttachPreview();
+            }
+
+            renderChatAttachPreview() {
+                const box = document.getElementById('chatsAttachPreview');
+                if (!box) return;
+                const items = this._chatDraftAttachments || [];
+                if (!items.length) {
+                    box.innerHTML = '';
+                    box.classList.add('hidden');
+                    return;
+                }
+                box.classList.remove('hidden');
+                box.innerHTML = items.map((item, index) => `
+                    <span class="chats-attach-chip" data-draft-index="${index}">
+                        ${this.escapeHtml(item.file_name || (item.media_kind === 'video' ? 'Видео' : 'Фото'))}
+                        <button type="button" data-action="remove-chat-draft" data-index="${index}" aria-label="Убрать">&times;</button>
+                    </span>
+                `).join('');
+            }
+
+            async onChatAttachSelected(event) {
+                const input = event?.target;
+                const files = [...(input?.files || [])];
+                if (input) input.value = '';
+                if (!files.length) return;
+                if (!this.requireLoginForAction()) return;
+                if (!this._chatDraftAttachments) this._chatDraftAttachments = [];
+                try {
+                    setGlobalUiBusy(true);
+                    for (const file of files) {
+                        if (this._chatDraftAttachments.length >= 8) {
+                            this.showToast('Можно прикрепить не больше 8 файлов', true);
+                            break;
+                        }
+                        let uploaded;
+                        if (isVideoLikeFile(file)) {
+                            uploaded = await uploadMediaFile(file, 'video');
+                            this._chatDraftAttachments.push({
+                                media_kind: 'video',
+                                file_url: uploaded.url,
+                                file_name: uploaded.file_name || file.name,
+                                mime_type: uploaded.mime_type || file.type || null,
+                                file_size_bytes: uploaded.file_size_bytes || file.size
+                            });
+                        } else {
+                            try {
+                                const processed = await processImageUploadFile(file, 'climb');
+                                uploaded = await uploadImageDataUrlAsMedia(
+                                    processed.data,
+                                    processed.fileName || file.name || 'photo.jpg'
+                                );
+                                this.notifyImageCompressionResult(
+                                    processed.originalSize,
+                                    processed.compressedSize,
+                                    processed.wasLargeInput
+                                );
+                            } catch (_) {
+                                uploaded = await uploadMediaFile(file, 'image');
+                            }
+                            this._chatDraftAttachments.push({
+                                media_kind: 'image',
+                                file_url: uploaded.url,
+                                file_name: uploaded.file_name || file.name,
+                                mime_type: uploaded.mime_type || file.type || null,
+                                file_size_bytes: uploaded.file_size_bytes || file.size
+                            });
+                        }
+                    }
+                    this.renderChatAttachPreview();
+                } catch (err) {
+                    this.showToast(err.message || 'Не удалось прикрепить файл', true);
+                } finally {
+                    setGlobalUiBusy(false);
+                }
+            }
+
             async sendChatMessage() {
                 const input = document.getElementById('chatsMessageInput');
                 const body = (input?.value || '').trim();
-                if (!body || !this._openChatId) return;
+                const attachments = this._chatDraftAttachments || [];
+                if ((!body && !attachments.length) || !this._openChatId) return;
                 try {
                     await apiFetchDirect(`/api/chats/${encodeURIComponent(this._openChatId)}/messages`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ body }),
+                        body: JSON.stringify({ body, attachments }),
                     });
                     if (input) input.value = '';
+                    this.closeChatEmojiPicker();
+                    this.clearChatAttachDraft();
                     await this.loadChatMessages(false);
                 } catch (err) {
                     this.showToast(err.message || 'Не удалось отправить', true);
@@ -13699,9 +13912,24 @@
                 let inset = 0;
                 if (vv) {
                     inset = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+                    if (root.classList.contains('app-shell')) {
+                        const keyboardOpen = inset > 40;
+                        const height = Math.round(keyboardOpen ? vv.height : window.innerHeight);
+                        if (height > 0) {
+                            root.style.setProperty('--app-height', `${height}px`);
+                        }
+                        root.style.setProperty(
+                            '--visual-viewport-offset-top',
+                            `${keyboardOpen ? Math.round(vv.offsetTop || 0) : 0}px`
+                        );
+                    }
                 }
                 root.style.setProperty('--keyboard-inset', `${Math.round(inset)}px`);
                 root.classList.toggle('keyboard-open', inset > 40);
+                if (root.classList.contains('app-shell-chats-tab')) {
+                    document.body.scrollTop = 0;
+                    window.scrollTo(0, 0);
+                }
             }
 
             openSearchScreen(which = 'catalog') {
@@ -16556,6 +16784,7 @@
                             }
                         }
                         else if (action === 'filters') this.openGuideFilters();
+                        else if (action === 'documents') window.location.href = '/legal/';
                         return;
                     }
                     if (e.target.closest('#appMenuBtn')) {
@@ -20998,6 +21227,8 @@
                     if (grid) {
                         grid.innerHTML = `<p style="color:var(--danger-color);">${this.escapeHtml(err.message)}</p>`;
                     }
+                    const rings = document.getElementById('profileStyleRings');
+                    if (rings) rings.innerHTML = '';
                 }
             }
 
@@ -21195,7 +21426,86 @@
                 `;
                 this.bindProfileSendsStatCardClicks(grid.querySelector('[data-profile-stat="sends"]'));
                 this.bindProfileRankingStatCardClick(grid);
+                this.renderProfileStyleRings(ascents);
                 this.renderProfileActivityChart(ascents);
+            }
+
+            profileStyleRingColor(style) {
+                if (style === 'onsight') return '#30d158';
+                if (style === 'flash') return '#ffd60a';
+                return '#ff453a';
+            }
+
+            countProfileAscentStyles(ascents, climbType) {
+                const counts = { onsight: 0, flash: 0, redpoint: 0, total: 0 };
+                for (const ascent of ascents || []) {
+                    if (this.normalizeAscentClimbType(ascent) !== climbType) continue;
+                    let style = String(ascent?.ascent_style || '').trim().toLowerCase();
+                    if (climbType === 'boulder' && style === 'onsight') style = '';
+                    if (!['onsight', 'flash', 'redpoint'].includes(style)) {
+                        if (climbType !== 'boulder') continue;
+                        style = this.resolveBoulderAscentStyle(ascent?.tries);
+                    }
+                    if (climbType === 'boulder' && style === 'onsight') continue;
+                    counts[style] += 1;
+                    counts.total += 1;
+                }
+                return counts;
+            }
+
+            buildProfileStyleRingSvg(rings) {
+                const cx = 66;
+                const cy = 66;
+                const circles = rings.map((ring) => {
+                    const circumference = 2 * Math.PI * ring.radius;
+                    const ratio = ring.total > 0 ? Math.max(0, Math.min(1, ring.count / ring.total)) : 0;
+                    const dash = ratio > 0 ? Math.max(ratio * circumference, 0.01) : 0;
+                    const progress = dash > 0
+                        ? `<circle class="profile-style-ring-progress" cx="${cx}" cy="${cy}" r="${ring.radius}" stroke="${ring.color}" stroke-dasharray="${dash.toFixed(2)} ${circumference.toFixed(2)}"></circle>`
+                        : '';
+                    return `<circle class="profile-style-ring-track" cx="${cx}" cy="${cy}" r="${ring.radius}" stroke="${ring.color}"></circle>${progress}`;
+                }).join('');
+                return `<svg class="profile-style-ring-svg" viewBox="0 0 132 132" aria-hidden="true">${circles}</svg>`;
+            }
+
+            buildProfileStyleRingCardHtml(title, counts, styles) {
+                const radii = styles.length === 3 ? [52, 38, 24] : [52, 38];
+                const rings = styles.map((style, index) => ({
+                    style,
+                    count: counts[style] || 0,
+                    total: counts.total,
+                    radius: radii[index],
+                    color: this.profileStyleRingColor(style)
+                }));
+                const legend = rings.map((ring) => `
+                    <div class="profile-style-ring-legend-item">
+                        <span><i style="background:${ring.color}"></i>${this.escapeHtml(this.ascentStyleLabel(ring.style))}</span>
+                        <strong>${ring.count}</strong>
+                    </div>
+                `).join('');
+                const summary = rings.map((ring) => `${this.ascentStyleLabel(ring.style)} ${ring.count}`).join(', ');
+                return `<article class="profile-style-ring-card" aria-label="${this.escapeHtml(title)}: ${this.escapeHtml(summary)}">
+                    <h3 class="profile-style-ring-title">${this.escapeHtml(title)}</h3>
+                    <div class="profile-style-ring-visual">
+                        ${this.buildProfileStyleRingSvg(rings)}
+                        <div class="profile-style-ring-center">
+                            <strong>${counts.total}</strong>
+                            <span>пролазов</span>
+                        </div>
+                    </div>
+                    <div class="profile-style-ring-legend">${legend}</div>
+                </article>`;
+            }
+
+            renderProfileStyleRings(ascents) {
+                const box = document.getElementById('profileStyleRings');
+                if (!box) return;
+                const routeCounts = this.countProfileAscentStyles(ascents, 'route');
+                const boulderCounts = this.countProfileAscentStyles(ascents, 'boulder');
+                box.innerHTML = `
+                    ${this.buildProfileStyleRingCardHtml('Трудность', routeCounts, ['redpoint', 'flash', 'onsight'])}
+                    ${this.buildProfileStyleRingCardHtml('Боулдеринг', boulderCounts, ['flash', 'redpoint'])}
+                `;
             }
 
             profileActivityDayKey(date) {

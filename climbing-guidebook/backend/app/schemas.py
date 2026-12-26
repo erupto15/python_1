@@ -653,8 +653,30 @@ class ChatMemberAdd(BaseModel):
     user_id: str = Field(min_length=1, max_length=36)
 
 
+class ChatMessageAttachmentIn(BaseModel):
+    media_kind: MediaKind
+    file_url: str
+    file_name: Optional[str] = Field(None, max_length=255)
+    mime_type: Optional[str] = Field(None, max_length=128)
+    file_size_bytes: Optional[int] = None
+
+
+class ChatMessageAttachmentRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    message_id: int
+    media_kind: str
+    file_url: str
+    file_name: Optional[str]
+    mime_type: Optional[str]
+    file_size_bytes: Optional[int]
+    created_at: datetime
+
+
 class ChatMessageCreate(BaseModel):
-    body: str = Field(min_length=1, max_length=2000)
+    body: str = Field(default="", max_length=2000)
+    attachments: list[ChatMessageAttachmentIn] = Field(default_factory=list)
 
 
 class ChatMessageRead(BaseModel):
@@ -665,6 +687,7 @@ class ChatMessageRead(BaseModel):
     body: str
     created_at: datetime
     mine: bool = False
+    attachments: list[ChatMessageAttachmentRead] = Field(default_factory=list)
 
 
 class AssistantSearchQuery(BaseModel):

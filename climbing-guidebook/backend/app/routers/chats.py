@@ -4,12 +4,13 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app import schemas
+from app.config import settings
 from app.db import get_db
 from app.deps import get_current_user
-from app.models import ChatMember, ChatMessage, ChatThread, User
+from app.models import ChatMember, ChatMessage, ChatMessageAttachment, ChatThread, User
 
 router = APIRouter(prefix="/chats", tags=["chats"])
 
@@ -40,6 +41,7 @@ def _thread_title(db: Session, thread: ChatThread, viewer_id: str) -> str:
 def _serialize_thread(db: Session, thread: ChatThread, viewer_id: str) -> schemas.ChatThreadRead:
     last = (
         db.query(ChatMessage)
+        .options(selectinload(ChatMessage.attachments))
         .filter(ChatMessage.thread_id == thread.id)
         .order_by(ChatMessage.id.desc())
         .first()
@@ -49,10 +51,49 @@ def _serialize_thread(db: Session, thread: ChatThread, viewer_id: str) -> schema
         id=thread.id,
         kind=thread.kind,  # type: ignore[arg-type]
         title=_thread_title(db, thread, viewer_id),
-        last_message=last.body if last else "",
+        last_message=_last_message_preview(last),
         last_at=last.created_at if last else thread.updated_at,
         member_count=int(members),
     )
+
+
+def _last_message_preview(message: ChatMessage | None) -> str:
+    if not message:
+        return ""
+    body = (message.body or "").strip()
+    if body:
+        return body
+    kinds = {item.media_kind for item in message.attachments}
+    if kinds == {"video"}:
+        return "Видео"
+    if kinds == {"image"}:
+        return "Фото"
+    if kinds:
+        return "Вложение"
+    return ""
+
+
+def _serialize_message(message: ChatMessage, user: User, viewer_id: str) -> schemas.ChatMessageRead:
+    return schemas.ChatMessageRead(
+        id=message.id,
+        thread_id=message.thread_id,
+        user_id=message.user_id,
+        display_name=user.display_name,
+        body=message.body,
+        created_at=message.created_at,
+        mine=message.user_id == viewer_id,
+        attachments=[schemas.ChatMessageAttachmentRead.model_validate(item) for item in message.attachments],
+    )
+
+
+def _validate_attachments(attachments: list[schemas.ChatMessageAttachmentIn]) -> None:
+    if len(attachments) > 8:
+        raise HTTPException(status_code=422, detail="Можно прикрепить не больше 8 файлов")
+    prefix = settings.media_url_prefix.rstrip("/") + "/"
+    for item in attachments:
+        url = (item.file_url or "").strip()
+        if not url.startswith(prefix):
+            raise HTTPException(status_code=422, detail="Некорректная ссылка на файл")
 
 
 def _find_personal(db: Session, user_a: str, user_b: str) -> ChatThread | None:
@@ -176,24 +217,16 @@ def list_messages(
     db: Session = Depends(get_db),
 ) -> list[schemas.ChatMessageRead]:
     _require_member(db, thread_id, current)
-    query = db.query(ChatMessage, User).join(User, User.id == ChatMessage.user_id).filter(
-        ChatMessage.thread_id == thread_id
+    query = (
+        db.query(ChatMessage, User)
+        .join(User, User.id == ChatMessage.user_id)
+        .options(selectinload(ChatMessage.attachments))
+        .filter(ChatMessage.thread_id == thread_id)
     )
     if after_id:
         query = query.filter(ChatMessage.id > after_id)
     rows = query.order_by(ChatMessage.id.asc()).limit(200).all()
-    return [
-        schemas.ChatMessageRead(
-            id=message.id,
-            thread_id=message.thread_id,
-            user_id=message.user_id,
-            display_name=user.display_name,
-            body=message.body,
-            created_at=message.created_at,
-            mine=message.user_id == current.id,
-        )
-        for message, user in rows
-    ]
+    return [_serialize_message(message, user, current.id) for message, user in rows]
 
 
 @router.post("/{thread_id}/messages", response_model=schemas.ChatMessageRead)
@@ -205,19 +238,14 @@ def send_message(
 ) -> schemas.ChatMessageRead:
     thread = _require_member(db, thread_id, current)
     body = payload.body.strip()
-    if not body:
+    _validate_attachments(payload.attachments)
+    if not body and not payload.attachments:
         raise HTTPException(status_code=422, detail="Пустое сообщение")
     message = ChatMessage(thread_id=thread.id, user_id=current.id, body=body)
+    for attachment in payload.attachments:
+        message.attachments.append(ChatMessageAttachment(**attachment.model_dump()))
     db.add(message)
     thread.updated_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(message)
-    return schemas.ChatMessageRead(
-        id=message.id,
-        thread_id=message.thread_id,
-        user_id=message.user_id,
-        display_name=current.display_name,
-        body=message.body,
-        created_at=message.created_at,
-        mine=True,
-    )
+    return _serialize_message(message, current, current.id)
