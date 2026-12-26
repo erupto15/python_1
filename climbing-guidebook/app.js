@@ -258,8 +258,10 @@
             function syncTelegramViewport() {
                 const current = Number(tg.viewportHeight) || 0;
                 const stable = Number(tg.viewportStableHeight) || 0;
-                const keyboardOpen = current > 0 && stable > 0 && current < stable - 40;
-                const h = keyboardOpen ? current : (stable || current);
+                const emojiOpen = document.documentElement.classList.contains('chats-emoji-open');
+                const keyboardVisible = current > 0 && stable > 0 && current < stable - 40;
+                const keyboardOpen = !emojiOpen && keyboardVisible;
+                const h = keyboardVisible ? current : (stable || current);
                 if (!h || h <= 0) return;
                 if (Math.abs(h - _tgLastViewportHeight) < 2) return;
                 _tgLastViewportHeight = h;
@@ -13537,11 +13539,29 @@
                 this.bindChatEmojiPicker();
                 this.bindChatAttachPicker();
                 const chatInput = document.getElementById('chatsMessageInput');
+                chatInput?.addEventListener('pointerdown', () => {
+                    if (!this._chatEmojiMode) return;
+                    this._chatEmojiAllowKeyboard = true;
+                    this.closeChatEmojiPicker({ restoreKeyboard: true });
+                });
                 chatInput?.addEventListener('focus', () => {
+                    if (this._chatEmojiMode && !this._chatEmojiAllowKeyboard) {
+                        chatInput.blur();
+                        return;
+                    }
+                    if (this._chatEmojiMode) {
+                        this.closeChatEmojiPicker();
+                    }
                     this.scheduleKeyboardInsetSync();
                 });
                 chatInput?.addEventListener('blur', () => {
                     this.scheduleKeyboardInsetSync();
+                });
+                chatInput?.addEventListener('keyup', () => this.rememberChatCaret());
+                chatInput?.addEventListener('click', () => this.rememberChatCaret());
+                chatInput?.addEventListener('input', () => this.rememberChatCaret());
+                document.addEventListener('selectionchange', () => {
+                    if (document.activeElement === chatInput) this.rememberChatCaret();
                 });
                 document.getElementById('chatsAddMemberBtn')?.addEventListener('click', () => {
                     this._chatAddMode = true;
@@ -13631,8 +13651,14 @@
                 picker.innerHTML = this.chatEmojiList().map((emoji) => (
                     `<button type="button" class="chats-emoji-option" data-chat-emoji="${emoji}" aria-label="${emoji}">${emoji}</button>`
                 )).join('');
+                btn.addEventListener('pointerdown', () => {
+                    this.rememberChatCaret();
+                });
                 btn.addEventListener('click', () => {
                     this.toggleChatEmojiPicker();
+                });
+                picker.addEventListener('pointerdown', (e) => {
+                    if (e.target.closest('[data-chat-emoji]')) e.preventDefault();
                 });
                 picker.addEventListener('click', (e) => {
                     const option = e.target.closest('[data-chat-emoji]');
@@ -13641,36 +13667,97 @@
                 });
                 document.addEventListener('click', (e) => {
                     if (picker.classList.contains('hidden')) return;
-                    if (e.target.closest('#chatsEmojiPicker, #chatsEmojiBtn, #chatsMessageInput')) return;
+                    if (e.target.closest('#chatsEmojiPicker, #chatsEmojiBtn')) return;
+                    if (e.target.closest('#chatsMessageInput')) {
+                        this._chatEmojiAllowKeyboard = true;
+                        this.closeChatEmojiPicker({ restoreKeyboard: true });
+                        return;
+                    }
                     this.closeChatEmojiPicker();
                 });
             }
 
-            toggleChatEmojiPicker() {
-                const picker = document.getElementById('chatsEmojiPicker');
-                const btn = document.getElementById('chatsEmojiBtn');
-                if (!picker || !btn) return;
-                const open = picker.classList.contains('hidden');
-                picker.classList.toggle('hidden', !open);
-                btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+            rememberChatCaret() {
+                const input = document.getElementById('chatsMessageInput');
+                if (!input || document.activeElement !== input) return;
+                const fallback = input.value.length;
+                this._chatCaretStart = input.selectionStart ?? this._chatCaretStart ?? fallback;
+                this._chatCaretEnd = input.selectionEnd ?? this._chatCaretEnd ?? fallback;
             }
 
-            closeChatEmojiPicker() {
+            setChatEmojiButtonState(open) {
+                const btn = document.getElementById('chatsEmojiBtn');
+                if (!btn) return;
+                btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+                btn.setAttribute('aria-label', open ? 'Клавиатура' : 'Смайлики');
+            }
+
+            openChatEmojiPicker() {
+                const picker = document.getElementById('chatsEmojiPicker');
+                const input = document.getElementById('chatsMessageInput');
+                if (!picker) return;
+                if (document.activeElement === input) this.rememberChatCaret();
+                if (this._chatCaretStart == null) {
+                    const fallback = input?.value.length || 0;
+                    this._chatCaretStart = fallback;
+                    this._chatCaretEnd = fallback;
+                }
+                this._chatEmojiMode = true;
+                this._chatEmojiAllowKeyboard = false;
+                picker.classList.remove('hidden');
+                this.setChatEmojiButtonState(true);
+                document.documentElement.classList.add('chats-emoji-open');
+                input?.blur();
+                this.scheduleKeyboardInsetSync();
+            }
+
+            toggleChatEmojiPicker() {
+                const picker = document.getElementById('chatsEmojiPicker');
+                if (!picker) return;
+                if (picker.classList.contains('hidden')) this.openChatEmojiPicker();
+                else this.closeChatEmojiPicker({ restoreKeyboard: true });
+            }
+
+            closeChatEmojiPicker(options = {}) {
+                const restoreKeyboard = !!options.restoreKeyboard;
                 document.getElementById('chatsEmojiPicker')?.classList.add('hidden');
-                document.getElementById('chatsEmojiBtn')?.setAttribute('aria-expanded', 'false');
+                this.setChatEmojiButtonState(false);
+                document.documentElement.classList.remove('chats-emoji-open');
+                this._chatEmojiMode = false;
+                this._chatEmojiAllowKeyboard = restoreKeyboard;
+                if (restoreKeyboard) {
+                    const input = document.getElementById('chatsMessageInput');
+                    if (input) {
+                        input.focus({ preventScroll: true });
+                        const start = this._chatCaretStart ?? input.value.length;
+                        const end = this._chatCaretEnd ?? start;
+                        try {
+                            input.setSelectionRange(start, end);
+                        } catch (_) {
+                            /* iOS can reject selection while the keyboard is opening */
+                        }
+                    }
+                }
+                this.scheduleKeyboardInsetSync();
             }
 
             insertChatEmoji(emoji) {
                 const input = document.getElementById('chatsMessageInput');
                 if (!input || !emoji) return;
-                const start = input.selectionStart ?? input.value.length;
-                const end = input.selectionEnd ?? input.value.length;
+                const focused = document.activeElement === input;
+                const fallback = input.value.length;
+                const start = focused ? (input.selectionStart ?? fallback) : (this._chatCaretStart ?? fallback);
+                const end = focused ? (input.selectionEnd ?? start) : (this._chatCaretEnd ?? start);
                 const next = `${input.value.slice(0, start)}${emoji}${input.value.slice(end)}`;
                 if (next.length > (input.maxLength || 2000)) return;
                 input.value = next;
                 const pos = start + emoji.length;
-                input.focus({ preventScroll: true });
-                input.setSelectionRange(pos, pos);
+                this._chatCaretStart = pos;
+                this._chatCaretEnd = pos;
+                if (focused && !this._chatEmojiMode) {
+                    input.focus({ preventScroll: true });
+                    input.setSelectionRange(pos, pos);
+                }
             }
 
             renderChatMessageAttachments(attachments) {
@@ -13953,10 +14040,15 @@
                 } else if (!focused) {
                     keyboardOpen = false;
                 }
+                const emojiOpen = root.classList.contains('chats-emoji-open') && !this._chatEmojiAllowKeyboard;
+                if (emojiOpen) {
+                    keyboardOpen = false;
+                    if (focused) document.getElementById('chatsMessageInput')?.blur();
+                }
                 if (!keyboardOpen) this._tgViewportSawKeyboard = false;
                 let height = 0;
                 if (isTg) {
-                    if (keyboardOpen) {
+                    if (keyboardOpen || (emojiOpen && tgKeyboard)) {
                         height = tgKeyboard ? tgCurrent : Math.round((vv && vv.height) || tgCurrent || window.innerHeight);
                     } else {
                         height = tgStable || window.innerHeight;
