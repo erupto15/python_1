@@ -256,11 +256,15 @@
             let _tgLastViewportHeight = 0;
             let _tgViewportResizeTimer = null;
             function syncTelegramViewport() {
-                const h = tg.viewportStableHeight || tg.viewportHeight;
+                const current = Number(tg.viewportHeight) || 0;
+                const stable = Number(tg.viewportStableHeight) || 0;
+                const keyboardOpen = current > 0 && stable > 0 && current < stable - 40;
+                const h = keyboardOpen ? current : (stable || current);
                 if (!h || h <= 0) return;
                 if (Math.abs(h - _tgLastViewportHeight) < 2) return;
                 _tgLastViewportHeight = h;
                 document.documentElement.style.setProperty('--app-height', `${h}px`);
+                document.documentElement.classList.toggle('keyboard-open', keyboardOpen);
                 clearTimeout(_tgViewportResizeTimer);
                 _tgViewportResizeTimer = setTimeout(() => {
                     _tgViewportResizeTimer = null;
@@ -13534,12 +13538,10 @@
                 this.bindChatAttachPicker();
                 const chatInput = document.getElementById('chatsMessageInput');
                 chatInput?.addEventListener('focus', () => {
-                    this.syncKeyboardInset();
-                    document.body.scrollTop = 0;
-                    window.scrollTo(0, 0);
+                    this.scheduleKeyboardInsetSync();
                 });
                 chatInput?.addEventListener('blur', () => {
-                    this.syncKeyboardInset();
+                    this.scheduleKeyboardInsetSync();
                 });
                 document.getElementById('chatsAddMemberBtn')?.addEventListener('click', () => {
                     this._chatAddMode = true;
@@ -13667,7 +13669,7 @@
                 if (next.length > (input.maxLength || 2000)) return;
                 input.value = next;
                 const pos = start + emoji.length;
-                input.focus();
+                input.focus({ preventScroll: true });
                 input.setSelectionRange(pos, pos);
             }
 
@@ -13906,27 +13908,72 @@
                 document.documentElement.classList.toggle('catalog-assistant-search-open', !!active);
             }
 
+            isEditableFocused() {
+                const el = document.activeElement;
+                if (!el) return false;
+                const tag = String(el.tagName || '').toUpperCase();
+                return tag === 'INPUT' || tag === 'TEXTAREA' || !!el.isContentEditable;
+            }
+
+            scheduleKeyboardInsetSync() {
+                this.syncKeyboardInset();
+                clearTimeout(this._keyboardInsetSyncTimer);
+                const delays = [80, 240, 480];
+                const run = (index) => {
+                    if (index >= delays.length) return;
+                    this._keyboardInsetSyncTimer = setTimeout(() => {
+                        this.syncKeyboardInset();
+                        run(index + 1);
+                    }, delays[index] - (index ? delays[index - 1] : 0));
+                };
+                run(0);
+            }
+
             syncKeyboardInset() {
                 const root = document.documentElement;
                 const vv = window.visualViewport;
+                const focused = this.isEditableFocused();
                 let inset = 0;
                 if (vv) {
                     inset = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
-                    if (root.classList.contains('app-shell')) {
-                        const keyboardOpen = inset > 40;
-                        const height = Math.round(keyboardOpen ? vv.height : window.innerHeight);
-                        if (height > 0) {
-                            root.style.setProperty('--app-height', `${height}px`);
-                        }
-                        root.style.setProperty(
-                            '--visual-viewport-offset-top',
-                            `${keyboardOpen ? Math.round(vv.offsetTop || 0) : 0}px`
-                        );
-                    }
                 }
-                root.style.setProperty('--keyboard-inset', `${Math.round(inset)}px`);
-                root.classList.toggle('keyboard-open', inset > 40);
-                if (root.classList.contains('app-shell-chats-tab')) {
+                const tg = window.Telegram && window.Telegram.WebApp;
+                const isTg = root.classList.contains('tg-mini-app');
+                const tgCurrent = Number(tg && tg.viewportHeight) || 0;
+                const tgStable = Number(tg && tg.viewportStableHeight) || 0;
+                const tgKeyboard = isTg && tgCurrent > 0 && tgStable > 0 && tgCurrent < tgStable - 40;
+                if (tgKeyboard) this._tgViewportSawKeyboard = true;
+                // После закрытия клавиатуры iOS иногда оставляет уменьшенный visualViewport.
+                // Если Telegram уже вернул полную высоту, считаем клавиатуру закрытой.
+                let keyboardOpen = focused && inset > 60;
+                if (tgKeyboard) {
+                    keyboardOpen = true;
+                } else if (isTg && this._tgViewportSawKeyboard && tgCurrent >= tgStable - 40) {
+                    keyboardOpen = false;
+                } else if (!focused) {
+                    keyboardOpen = false;
+                }
+                if (!keyboardOpen) this._tgViewportSawKeyboard = false;
+                let height = 0;
+                if (isTg) {
+                    if (keyboardOpen) {
+                        height = tgKeyboard ? tgCurrent : Math.round((vv && vv.height) || tgCurrent || window.innerHeight);
+                    } else {
+                        height = tgStable || window.innerHeight;
+                    }
+                } else if (root.classList.contains('app-shell')) {
+                    height = Math.round(keyboardOpen && vv ? vv.height : window.innerHeight);
+                }
+                if (height > 0) {
+                    root.style.setProperty('--app-height', `${Math.round(height)}px`);
+                }
+                root.style.setProperty(
+                    '--visual-viewport-offset-top',
+                    `${keyboardOpen && vv && !isTg ? Math.round(vv.offsetTop || 0) : 0}px`
+                );
+                root.style.setProperty('--keyboard-inset', `${Math.round(keyboardOpen ? inset : 0)}px`);
+                root.classList.toggle('keyboard-open', keyboardOpen);
+                if (!focused && (document.body.scrollTop || window.scrollY)) {
                     document.body.scrollTop = 0;
                     window.scrollTo(0, 0);
                 }
@@ -17175,8 +17222,9 @@
                 bindSearchScreen('global');
                 bindSearchScreen('catalog');
                 this.syncKeyboardInset();
-                window.visualViewport?.addEventListener('resize', () => this.syncKeyboardInset());
-                window.visualViewport?.addEventListener('scroll', () => this.syncKeyboardInset());
+                window.visualViewport?.addEventListener('resize', () => this.scheduleKeyboardInsetSync());
+                window.visualViewport?.addEventListener('scroll', () => this.scheduleKeyboardInsetSync());
+                window.addEventListener('resize', () => this.scheduleKeyboardInsetSync());
                 document.getElementById('globalSearch')?.addEventListener('input', () => {
                     this._activeSearchSource = 'global';
                     this.syncLinkedSearchInputs('global');
