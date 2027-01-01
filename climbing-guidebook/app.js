@@ -152,7 +152,8 @@
                     if (node.closest('.leaflet-container')) return true;
                     if (node.closest(
                         '.tabs, .markup-editor-toolbar, .climb-sends-swipe, .grade-visual-strip, '
-                        + '.catalog-table-wrap, .ranking-table-wrap, .photo-album-grid, .photo-wrap'
+                        + '.catalog-table-wrap, .ranking-table-wrap, .photo-album-grid, .photo-wrap, '
+                        + '.app-filter-range'
                     )) {
                         return true;
                     }
@@ -13358,41 +13359,73 @@
             }
 
             async renderChatsTab() {
+                clearTimeout(this._chatsSearchTimer);
                 if (!this.isLoggedIn()) {
                     this.showChatsList();
                     return;
                 }
                 const kind = this._chatsKind || 'personal';
-                const q = (document.getElementById('chatsSearch')?.value || '').trim();
+                const search = document.getElementById('chatsSearch');
+                const q = (search?.value || '').trim();
                 const list = document.getElementById('chatsList');
                 if (!list) return;
-                try {
-                    const rows = await apiFetchDirect(`/api/chats?kind=${encodeURIComponent(kind)}&q=${encodeURIComponent(q)}`);
-                    if (!rows.length) {
-                        const empty = q
-                            ? 'Ничего не найдено'
-                            : (kind === 'event' ? 'Чатов событий пока нет' : 'Личных чатов пока нет');
-                        list.innerHTML = `<p class="chats-empty">${empty}</p>`;
-                        return;
-                    }
-                    list.innerHTML = rows.map((row) => {
-                        const members = Number(row.member_count) || 1;
-                        const memberWord = members % 10 === 1 && members % 100 !== 11
-                            ? 'участник'
-                            : (members % 10 >= 2 && members % 10 <= 4 && (members % 100 < 12 || members % 100 > 14) ? 'участника' : 'участников');
-                        const preview = row.last_message || (kind === 'event' ? `${members} ${memberWord}` : 'Нет сообщений');
-                        return `
+                list.innerHTML = `<p class="chats-search-note" role="status">${q ? 'Поиск…' : 'Загрузка чатов…'}</p>`;
+                const request = this._chatsListRequest = Symbol();
+                const term = encodeURIComponent(q);
+                const [chats, people] = await Promise.allSettled([
+                    apiFetchDirect(`/api/chats?kind=${encodeURIComponent(kind)}&q=${term}`),
+                    q ? apiFetchDirect(`/api/chats/people?q=${term}`) : [],
+                ]);
+                if (request !== this._chatsListRequest || (search?.value || '').trim() !== q ||
+                    !this.isLoggedIn() || !document.getElementById('chats')?.classList.contains('active') ||
+                    document.getElementById('chatsMainBlock')?.classList.contains('hidden')) return;
+
+                const chatRows = chats.status === 'fulfilled' ? chats.value : [];
+                const peopleRows = people.status === 'fulfilled' ? people.value : [];
+                const chatResults = chatRows.map((row) => {
+                    const members = Number(row.member_count) || 1;
+                    const memberWord = members % 10 === 1 && members % 100 !== 11
+                        ? 'участник'
+                        : (members % 10 >= 2 && members % 10 <= 4 && (members % 100 < 12 || members % 100 > 14) ? 'участника' : 'участников');
+                    const preview = row.last_message || (kind === 'event' ? `${members} ${memberWord}` : 'Нет сообщений');
+                    return `
                         <button type="button" class="chats-row" data-chat-id="${this.escapeHtml(row.id)}">
                             <strong>${this.escapeHtml(row.title)}</strong>
                             <span>${this.escapeHtml(preview)}</span>
                         </button>`;
-                    }).join('');
-                } catch (err) {
-                    list.innerHTML = `<p class="chats-empty">${this.escapeHtml(err.message || 'Не удалось загрузить чаты')}</p>`;
+                }).join('');
+                const peopleResults = peopleRows.map((row) => `
+                    <button type="button" class="chats-row" data-person-id="${this.escapeHtml(row.id)}">
+                        <strong>${this.escapeHtml(row.display_name)}</strong>
+                        <span>Открыть личный чат</span>
+                    </button>`).join('');
+                const notes = [
+                    chats.status === 'rejected' ? 'Не удалось загрузить чаты' : '',
+                    people.status === 'rejected' ? 'Не удалось найти аккаунты. Попробуйте ещё раз.' : '',
+                ].filter(Boolean);
+                if (!chatResults && !peopleResults && !notes.length) {
+                    notes.push(q ? 'Ничего не найдено' : (kind === 'event' ? 'Чатов событий пока нет' : 'Личных чатов пока нет'));
                 }
+                list.innerHTML = [
+                    peopleResults ? '<h3 class="chats-result-heading">Аккаунты</h3>' : '',
+                    peopleResults,
+                    q && chatResults ? `<h3 class="chats-result-heading">${kind === 'event' ? 'Чаты событий' : 'Личные чаты'}</h3>` : '',
+                    chatResults,
+                    ...notes.map((note) => `<p class="${chatResults || peopleResults ? 'chats-search-note' : 'chats-empty'}">${note}</p>`),
+                ].join('');
+            }
+
+            setChatsKind(kind) {
+                this._chatsKind = kind;
+                document.querySelectorAll('[data-chats-kind]').forEach((btn) => {
+                    const on = btn.dataset.chatsKind === kind;
+                    btn.classList.toggle('active', on);
+                    btn.setAttribute('aria-selected', on ? 'true' : 'false');
+                });
             }
 
             async openChatThread(chatId, title, kind) {
+                document.getElementById('chatsSearch')?.blur();
                 this._openChatId = chatId;
                 this._openChatKind = kind;
                 this._chatLastId = 0;
@@ -13486,24 +13519,26 @@
                 });
                 document.querySelectorAll('[data-chats-kind]').forEach((btn) => {
                     btn.addEventListener('click', () => {
-                        this._chatsKind = btn.dataset.chatsKind;
-                        document.querySelectorAll('[data-chats-kind]').forEach((other) => {
-                            const on = other === btn;
-                            other.classList.toggle('active', on);
-                            other.setAttribute('aria-selected', on ? 'true' : 'false');
-                        });
+                        this.setChatsKind(btn.dataset.chatsKind);
                         void this.renderChatsTab();
                     });
                 });
                 document.getElementById('chatsSearch')?.addEventListener('input', () => {
                     clearTimeout(this._chatsSearchTimer);
+                    this._chatsListRequest = null;
+                    const list = document.getElementById('chatsList');
+                    if (list) list.innerHTML = '<p class="chats-search-note" role="status">Поиск…</p>';
                     this._chatsSearchTimer = setTimeout(() => { void this.renderChatsTab(); }, 200);
                 });
                 document.getElementById('chatsList')?.addEventListener('click', (e) => {
-                    const row = e.target.closest('[data-chat-id]');
+                    const row = e.target.closest('[data-chat-id], [data-person-id]');
                     if (!row) return;
                     const title = row.querySelector('strong')?.textContent || 'Чат';
-                    void this.openChatThread(row.dataset.chatId, title, this._chatsKind || 'personal');
+                    if (row.dataset.personId) {
+                        void this.startPersonalChat(row.dataset.personId, title);
+                    } else {
+                        void this.openChatThread(row.dataset.chatId, title, this._chatsKind || 'personal');
+                    }
                 });
                 document.querySelectorAll('[data-chats-create]').forEach((btn) => {
                     btn.addEventListener('click', () => {
@@ -13579,16 +13614,21 @@
             }
 
             async startPersonalChat(userId, name) {
+                if (this._startingPersonalChat) return;
+                this._startingPersonalChat = true;
                 try {
                     const chat = await apiFetchDirect('/api/chats/personal', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ user_id: userId }),
                     });
-                    this._chatsKind = 'personal';
+                    if (!document.getElementById('chats')?.classList.contains('active')) return;
+                    this.setChatsKind('personal');
                     await this.openChatThread(chat.id, chat.title || name, 'personal');
                 } catch (err) {
                     this.showToast(err.message || 'Не удалось открыть чат', true);
+                } finally {
+                    this._startingPersonalChat = false;
                 }
             }
 
@@ -13604,12 +13644,7 @@
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ title }),
                     });
-                    this._chatsKind = 'event';
-                    document.querySelectorAll('[data-chats-kind]').forEach((btn) => {
-                        const on = btn.dataset.chatsKind === 'event';
-                        btn.classList.toggle('active', on);
-                        btn.setAttribute('aria-selected', on ? 'true' : 'false');
-                    });
+                    this.setChatsKind('event');
                     await this.openChatThread(chat.id, chat.title, 'event');
                 } catch (err) {
                     this.showToast(err.message || 'Не удалось создать чат', true);
@@ -14284,13 +14319,82 @@
                 if (fill) {
                     const start = from / max;
                     const end = to / max;
-                    fill.style.left = `calc(14px + (100% - 28px) * ${start})`;
-                    fill.style.width = `calc((100% - 28px) * ${Math.max(0, end - start)})`;
+                    fill.style.left = `calc(23px + (100% - 46px) * ${start})`;
+                    fill.style.width = `calc((100% - 46px) * ${Math.max(0, end - start)})`;
                 }
                 const fromLabel = document.getElementById('guideFilterGradeFromLabel');
                 const toLabel = document.getElementById('guideFilterGradeToLabel');
-                if (fromLabel) fromLabel.textContent = this.guideFilterGradeLabel(scale[from]);
-                if (toLabel) toLabel.textContent = this.guideFilterGradeLabel(scale[to]);
+                if (fromLabel) {
+                    fromLabel.textContent = this.guideFilterGradeLabel(scale[from]);
+                    fromLabel.style.left = `calc(23px + (100% - 46px) * ${from / max})`;
+                }
+                if (toLabel) {
+                    toLabel.textContent = this.guideFilterGradeLabel(scale[to]);
+                    toLabel.style.left = `calc(23px + (100% - 46px) * ${to / max})`;
+                }
+            }
+
+            guideFilterRangeIndexFromClientX(clientX) {
+                const root = document.querySelector('.app-filter-range');
+                const scale = this.guideFilterGradeScale();
+                const max = Math.max(1, scale.length - 1);
+                if (!root) return 0;
+                const rect = root.getBoundingClientRect();
+                const pad = 23;
+                const usable = Math.max(1, rect.width - pad * 2);
+                const ratio = Math.max(0, Math.min(1, (clientX - rect.left - pad) / usable));
+                return Math.round(ratio * max);
+            }
+
+            setGuideFilterRangeThumb(which, index) {
+                const draft = this.guideFilterDraft();
+                const max = Math.max(1, this.guideFilterGradeScale().length - 1);
+                const next = Math.max(0, Math.min(max, Number(index) || 0));
+                if (which === 'from') draft.gradeFromIndex = Math.min(next, draft.gradeToIndex);
+                else draft.gradeToIndex = Math.max(next, draft.gradeFromIndex);
+                this.syncGuideFilterRangeUi();
+            }
+
+            bindGuideFilterRangePointer() {
+                const root = document.querySelector('.app-filter-range');
+                if (!root || root.dataset.pointerBound === '1') return;
+                root.dataset.pointerBound = '1';
+                let activeThumb = '';
+                const pickThumb = (clientX) => {
+                    const draft = this.guideFilterDraft();
+                    const index = this.guideFilterRangeIndexFromClientX(clientX);
+                    if (draft.gradeFromIndex === draft.gradeToIndex) {
+                        if (index < draft.gradeFromIndex) return 'from';
+                        if (index > draft.gradeToIndex) return 'to';
+                        return draft.gradeFromIndex <= 0 ? 'to' : 'from';
+                    }
+                    const fromDist = Math.abs(index - draft.gradeFromIndex);
+                    const toDist = Math.abs(index - draft.gradeToIndex);
+                    return fromDist <= toDist ? 'from' : 'to';
+                };
+                const moveThumb = (clientX) => {
+                    if (!activeThumb) return;
+                    this.setGuideFilterRangeThumb(activeThumb, this.guideFilterRangeIndexFromClientX(clientX));
+                };
+                root.addEventListener('pointerdown', (e) => {
+                    if (e.pointerType === 'mouse' && e.button !== 0) return;
+                    activeThumb = pickThumb(e.clientX);
+                    try {
+                        root.setPointerCapture(e.pointerId);
+                    } catch (_) { /* ignore */ }
+                    moveThumb(e.clientX);
+                    e.preventDefault();
+                });
+                root.addEventListener('pointermove', (e) => {
+                    if (!activeThumb) return;
+                    moveThumb(e.clientX);
+                    e.preventDefault();
+                });
+                const stopThumb = () => {
+                    activeThumb = '';
+                };
+                root.addEventListener('pointerup', stopThumb);
+                root.addEventListener('pointercancel', stopThumb);
             }
 
             guideFilterCheckHtml(kind, id, checked, climbKey = '') {
@@ -14300,6 +14404,11 @@
 
             guideFilterArrowHtml() {
                 return '<span class="app-filter-arrow" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M2.2 4.2 6 8l3.8-3.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>';
+            }
+
+            guideFilterPlaceCopyHtml(name, description, canExpand) {
+                const desc = String(description || '').trim();
+                return `<span class="app-filter-copy"><span class="app-filter-name">${this.escapeHtml(name)}</span>${desc ? `<span class="app-filter-desc">${this.escapeHtml(desc)}</span>` : ''}${canExpand ? this.guideFilterArrowHtml() : ''}</span>`;
             }
 
             guideFilterClimbRows(sectorId) {
@@ -14352,8 +14461,7 @@
                         return `
                             <div class="app-filter-node app-filter-node--sector${sectorOpen ? ' is-open' : ''}">
                                 <div class="app-filter-row${sectorCanExpand ? '' : ' app-filter-row--leaf'}" ${sectorCanExpand ? `data-filter-toggle="sector" data-id="${sectorId}"` : ''}>
-                                    <span class="app-filter-name">${this.escapeHtml(sector.name || 'Сектор')}</span>
-                                    ${sectorCanExpand ? this.guideFilterArrowHtml() : ''}
+                                    ${this.guideFilterPlaceCopyHtml(sector.name || 'Сектор', sector.description, sectorCanExpand)}
                                     ${this.guideFilterCheckHtml('sector', sectorId, draft.sectorIds.has(sectorId))}
                                 </div>
                                 ${sectorOpen ? `<div class="app-filter-children">${this.guideFilterClimbRows(sectorId)}</div>` : ''}
@@ -14362,8 +14470,7 @@
                     return `
                         <div class="app-filter-node${expanded ? ' is-open' : ''}">
                             <div class="app-filter-row${canExpand ? '' : ' app-filter-row--leaf'}" ${canExpand ? `data-filter-toggle="area" data-id="${areaId}"` : ''}>
-                                <span class="app-filter-name">${this.escapeHtml(area.name || 'Район')}</span>
-                                ${canExpand ? this.guideFilterArrowHtml() : ''}
+                                ${this.guideFilterPlaceCopyHtml(area.name || 'Район', area.description, canExpand)}
                                 ${this.guideFilterCheckHtml('area', areaId, draft.areaIds.has(areaId))}
                             </div>
                             ${expanded ? `<div class="app-filter-children">${sectorHtml}</div>` : ''}
@@ -14464,8 +14571,100 @@
                 this.closeAppMenu();
                 this.beginGuideFilterDraft();
                 this.syncGuideFilterRangeUi();
+                this.bindGuideFilterRangePointer();
                 this.renderGuideFilterPlaces();
                 this.showDialog('guideFiltersDialog');
+            }
+
+            legalDocCatalog() {
+                return {
+                    'privacy.html': 'Политика конфиденциальности',
+                    'consent-processing.html': 'Согласие на обработку данных',
+                    'consent-dissemination.html': 'Согласие на распространение данных',
+                    'cookies.html': 'Файлы cookie',
+                    'consent-ads.html': 'Рекламная рассылка',
+                    'offer.html': 'Пользовательское соглашение',
+                    'delete-account.html': 'Удаление аккаунта',
+                };
+            }
+
+            legalDocFromHref(href) {
+                try {
+                    const url = new URL(href, window.location.href);
+                    if (url.origin !== window.location.origin) return null;
+                    const path = url.pathname.replace(/\/+$/, '') || '/';
+                    if (path === '/legal') return '';
+                    const match = path.match(/^\/legal\/([a-z0-9.-]+\.html)$/i);
+                    if (!match) return null;
+                    return this.legalDocCatalog()[match[1]] ? match[1] : null;
+                } catch (_) {
+                    return null;
+                }
+            }
+
+            showDocumentsIndex() {
+                this._legalDocOpen = '';
+                const title = document.getElementById('documentsDialogTitle');
+                const subtitle = document.getElementById('documentsDialogSubtitle');
+                const index = document.getElementById('documentsIndex');
+                const article = document.getElementById('documentsArticle');
+                if (title) title.textContent = 'Документы';
+                if (subtitle) {
+                    subtitle.textContent = 'Политики и согласия сервиса';
+                    subtitle.classList.remove('hidden');
+                }
+                index?.classList.remove('hidden');
+                if (article) {
+                    article.classList.add('hidden');
+                    article.innerHTML = '';
+                }
+            }
+
+            async openDocuments(docName) {
+                this.closeAppMenu();
+                this.showDocumentsIndex();
+                this.showDialog('documentsDialog');
+                if (docName) await this.openLegalDocument(docName);
+            }
+
+            async openLegalDocument(docName) {
+                const catalog = this.legalDocCatalog();
+                const file = catalog[docName] ? docName : '';
+                if (!file) {
+                    this.showDocumentsIndex();
+                    return;
+                }
+                const title = document.getElementById('documentsDialogTitle');
+                const subtitle = document.getElementById('documentsDialogSubtitle');
+                const index = document.getElementById('documentsIndex');
+                const article = document.getElementById('documentsArticle');
+                this._legalDocOpen = file;
+                if (title) title.textContent = catalog[file];
+                if (subtitle) subtitle.classList.add('hidden');
+                index?.classList.add('hidden');
+                if (article) {
+                    article.classList.remove('hidden');
+                    article.innerHTML = '<p class="app-documents-status">Загрузка…</p>';
+                }
+                this.resetDialogScroll(document.getElementById('documentsDialog'));
+                try {
+                    const response = await fetch(`/legal/${file}`, { credentials: 'same-origin' });
+                    const html = await response.text();
+                    const parsed = new DOMParser().parseFromString(html, 'text/html');
+                    const card = parsed.querySelector('.legal-card');
+                    if (!response.ok || !card) throw new Error('legal document missing');
+                    card.querySelectorAll('script').forEach((node) => node.remove());
+                    if (this._legalDocOpen !== file || !article) return;
+                    article.innerHTML = card.innerHTML;
+                    article.querySelectorAll('a[href]').forEach((link) => {
+                        const next = this.legalDocFromHref(link.getAttribute('href') || '');
+                        if (next === null) return;
+                        link.setAttribute('data-legal-open', next);
+                    });
+                } catch (_) {
+                    if (this._legalDocOpen !== file || !article) return;
+                    article.innerHTML = '<p class="app-documents-status">Не удалось открыть документ. Попробуйте ещё раз.</p>';
+                }
             }
 
             async openFavorites() {
@@ -16899,6 +17098,30 @@
                         window.handleGuidebookSystemBack();
                     }
                 });
+                document.addEventListener('click', (e) => {
+                    const legalLink = e.target.closest('[data-legal-open], a[href^="/legal"]');
+                    if (!legalLink) return;
+                    const href = legalLink.getAttribute('data-legal-open');
+                    const docName = href !== null && href !== undefined && legalLink.hasAttribute('data-legal-open')
+                        ? href
+                        : this.legalDocFromHref(legalLink.getAttribute('href') || '');
+                    if (docName === null) return;
+                    e.preventDefault();
+                    if (legalLink.closest('#documentsDialog') && docName) {
+                        void this.openLegalDocument(docName);
+                        return;
+                    }
+                    if (legalLink.closest('#documentsDialog') && !docName) {
+                        this.showDocumentsIndex();
+                        return;
+                    }
+                    void this.openDocuments(docName || '');
+                });
+                document.getElementById('documentsIndex')?.addEventListener('click', (e) => {
+                    const row = e.target.closest('[data-legal-doc]');
+                    if (!row) return;
+                    void this.openLegalDocument(row.getAttribute('data-legal-doc') || '');
+                });
                 document.getElementById('appMenu')?.addEventListener('click', (e) => {
                     e.stopPropagation();
                     const item = e.target.closest('[data-app-menu]');
@@ -16923,7 +17146,7 @@
                             }
                         }
                         else if (action === 'filters') this.openGuideFilters();
-                        else if (action === 'documents') window.location.href = '/legal/';
+                        else if (action === 'documents') void this.openDocuments();
                         return;
                     }
                     if (e.target.closest('#appMenuBtn')) {
@@ -16954,6 +17177,7 @@
                 };
                 document.getElementById('guideFilterGradeFrom')?.addEventListener('input', onGuideFilterRange('from'));
                 document.getElementById('guideFilterGradeTo')?.addEventListener('input', onGuideFilterRange('to'));
+                this.bindGuideFilterRangePointer();
                 document.getElementById('guideFilterPlaces')?.addEventListener('click', (e) => {
                     if (e.target.closest('.app-filter-check')) return;
                     const row = e.target.closest('[data-filter-toggle]');
@@ -17894,6 +18118,11 @@
                 }
                 const el = document.getElementById(dialogId);
                 if (!el || el.classList.contains('hidden')) return;
+                if (dialogId === 'documentsDialog' && this._legalDocOpen) {
+                    this.showDocumentsIndex();
+                    this.resetDialogScroll(el);
+                    return;
+                }
                 if (dialogId === 'sectorDialog') this._pendingMapPinCreate = null;
                 if (dialogId === 'quickBoulderDialog') this._lockBoulderPin = null;
                 el.classList.add('hidden');

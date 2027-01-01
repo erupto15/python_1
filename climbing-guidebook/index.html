@@ -778,7 +778,7 @@
                         <button type="button" class="btn btn-primary auth-btn-lg" id="profileRegisterBtn">Регистрация</button>
                         <button type="button" class="btn btn-secondary auth-btn-lg" id="profileLoginBtn">Вход</button>
                     </div>
-                    <p class="profile-legal-links"><a href="/legal/">Документы</a></p>
+                    <p class="profile-legal-links"><a href="/legal/" data-legal-open="">Документы</a></p>
                 </div>
                 <div id="profileUserBlock" class="hidden">
                     <div class="profile-header">
@@ -797,7 +797,7 @@
                     <section class="profile-style-rings" id="profileStyleRings" aria-label="Стили пролазов"></section>
                     <section class="profile-activity" id="profileActivityChart" aria-label="Активность по дням"></section>
                     <button type="button" class="btn btn-ghost profile-change-password-btn" id="profileChangePasswordBtn"><i class="fas fa-key" aria-hidden="true"></i> Сменить пароль</button>
-                    <p class="profile-legal-links"><a href="/legal/">Документы</a> · <a href="/legal/delete-account.html">Удаление аккаунта</a></p>
+                    <p class="profile-legal-links"><a href="/legal/" data-legal-open="">Документы</a> · <a href="/legal/delete-account.html" data-legal-open="delete-account.html">Удаление аккаунта</a></p>
                 </div>
         </div>
     </div>
@@ -844,6 +844,51 @@
         </section>
     </div>
 
+    <div class="dialog-overlay hidden" id="documentsDialog" style="z-index: 1115;">
+        <div class="dialog-content">
+            <div class="dialog-header dialog-header--with-back">
+                <button type="button" class="overlay-screen-back btn btn-ghost btn-small" data-close-dialog="documentsDialog" aria-label="Назад"><i class="fas fa-arrow-left" aria-hidden="true"></i> Назад</button>
+                <div class="dialog-header-text">
+                    <div class="dialog-title" id="documentsDialogTitle">Документы</div>
+                    <div class="dialog-subtitle" id="documentsDialogSubtitle">Политики и согласия сервиса</div>
+                </div>
+            </div>
+            <div class="dialog-body">
+                <div id="documentsIndex" class="app-documents-list">
+                    <button type="button" class="app-documents-row" data-legal-doc="privacy.html">
+                        <span class="app-documents-name">Политика конфиденциальности</span>
+                        <span class="app-documents-note">Какие данные собирает сервис и зачем.</span>
+                    </button>
+                    <button type="button" class="app-documents-row" data-legal-doc="consent-processing.html">
+                        <span class="app-documents-name">Согласие на обработку персональных данных</span>
+                        <span class="app-documents-note">Отдельное согласие на обработку данных аккаунта.</span>
+                    </button>
+                    <button type="button" class="app-documents-row" data-legal-doc="consent-dissemination.html">
+                        <span class="app-documents-name">Согласие на распространение персональных данных</span>
+                        <span class="app-documents-note">Показ имени в рейтинге, комментариях и на страницах трасс.</span>
+                    </button>
+                    <button type="button" class="app-documents-row" data-legal-doc="cookies.html">
+                        <span class="app-documents-name">Политика использования файлов cookie</span>
+                        <span class="app-documents-note">Какие данные хранятся в браузере и на устройстве.</span>
+                    </button>
+                    <button type="button" class="app-documents-row" data-legal-doc="consent-ads.html">
+                        <span class="app-documents-name">Согласие на рекламную рассылку</span>
+                        <span class="app-documents-note">Условия рекламных сообщений, если они появятся.</span>
+                    </button>
+                    <button type="button" class="app-documents-row" data-legal-doc="offer.html">
+                        <span class="app-documents-name">Пользовательское соглашение (оферта)</span>
+                        <span class="app-documents-note">Правила бесплатного сервиса и предупреждение о рисках скалолазания.</span>
+                    </button>
+                    <button type="button" class="app-documents-row" data-legal-doc="delete-account.html">
+                        <span class="app-documents-name">Удаление аккаунта</span>
+                        <span class="app-documents-note">Как запросить удаление аккаунта и связанных данных.</span>
+                    </button>
+                </div>
+                <article id="documentsArticle" class="app-documents-article hidden"></article>
+            </div>
+        </div>
+    </div>
+
     <div class="dialog-overlay hidden" id="favoritesDialog" style="z-index: 996;">
         <div class="dialog-content">
             <div class="dialog-header dialog-header--with-back">
@@ -871,14 +916,12 @@
                 <div class="app-filter-grade">
                     <div class="app-filter-grade-head">
                         <span>Категория</span>
-                        <span class="app-filter-grade-pills">
-                            <span id="guideFilterGradeFromLabel">4</span>
-                            <span id="guideFilterGradeToLabel">Проект</span>
-                        </span>
                     </div>
                     <div class="app-filter-range">
                         <div class="app-filter-range-track"></div>
                         <div class="app-filter-range-fill" id="guideFilterRangeFill"></div>
+                        <span class="app-filter-range-thumb" id="guideFilterGradeFromLabel">4</span>
+                        <span class="app-filter-range-thumb" id="guideFilterGradeToLabel">Проект</span>
                         <input type="range" id="guideFilterGradeFrom" min="0" max="1" value="0" aria-label="Категория от">
                         <input type="range" id="guideFilterGradeTo" min="0" max="1" value="1" aria-label="Категория до">
                     </div>
@@ -980,7 +1023,7 @@
                 <div id="chatsMainBlock" class="hidden">
                     <label class="chats-search">
                         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 16.5 20 20.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-                        <input type="search" id="chatsSearch" placeholder="Поиск" autocomplete="off">
+                        <input type="search" id="chatsSearch" placeholder="Поиск чатов и аккаунтов" aria-label="Поиск чатов и аккаунтов" maxlength="80" autocomplete="off">
                     </label>
                     <div class="chats-tabs" role="tablist" aria-label="Тип чатов">
                         <button type="button" class="chats-tab active" data-chats-kind="personal" role="tab" aria-selected="true">Личные</button>
@@ -1701,7 +1744,7 @@
                         <input type="password" class="form-input" id="authRegisterPassword2" name="new-password-repeat" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="128" enterkeyhint="go">
                     </div>
                     <label class="auth-remember"><input type="checkbox" id="authRegisterRemember" checked> <span>Запомнить меня на этом устройстве</span></label>
-                    <p class="auth-legal-note">Документы сервиса: <a href="/legal/privacy.html" target="_blank" rel="noopener">политика конфиденциальности</a>, <a href="/legal/consent-processing.html" target="_blank" rel="noopener">согласие на обработку данных</a>, <a href="/legal/consent-dissemination.html" target="_blank" rel="noopener">согласие на распространение данных</a>, <a href="/legal/offer.html" target="_blank" rel="noopener">соглашение</a>.</p>
+                    <p class="auth-legal-note">Документы сервиса: <a href="/legal/privacy.html" data-legal-open="privacy.html">политика конфиденциальности</a>, <a href="/legal/consent-processing.html" data-legal-open="consent-processing.html">согласие на обработку данных</a>, <a href="/legal/consent-dissemination.html" data-legal-open="consent-dissemination.html">согласие на распространение данных</a>, <a href="/legal/offer.html" data-legal-open="offer.html">соглашение</a>.</p>
                     <p class="auth-form-error hidden" id="authRegisterError" role="alert"></p>
                     <button type="submit" class="btn btn-primary auth-btn-lg auth-submit-btn" id="authRegisterSubmitBtn" data-idle-text="Зарегистрироваться" data-busy-text="Регистрация…">Зарегистрироваться</button>
                     <p class="auth-switch">Уже есть аккаунт? <button type="button" class="auth-link-btn" id="authRegisterToLoginBtn">Войти</button></p>

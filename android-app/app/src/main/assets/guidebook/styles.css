@@ -22,10 +22,10 @@
             --heading-tracking: -0.025em;
             --title-accent-line: linear-gradient(90deg, #e8472a, #c4b4e0, #22b8a8);
             --bg-noise: url("noise.png");
-            --bg-noise-opacity: 0.14;
-            --canvas-radial-warm: radial-gradient(ellipse 120% 70% at 50% -18%, rgba(232, 71, 42, 0.22), transparent 58%);
-            --canvas-radial-cool: radial-gradient(ellipse 70% 45% at 100% 0%, rgba(34, 184, 168, 0.1), transparent 52%);
-            --canvas-diagonal: linear-gradient(45deg, #4a1f22 8%, #1a1424 48%, #0a0a0c 86%);
+            --bg-noise-opacity: 0;
+            --canvas-radial-warm: none;
+            --canvas-radial-cool: none;
+            --canvas-diagonal: none;
             --logo-font: var(--display-font);
             /* Ромб логотипа (светлый / тёмный треугольник) */
             --logo-light-top: #ffffff;
@@ -120,8 +120,8 @@
             position: fixed;
             inset: 0;
             width: 100%;
-            height: 100%;
-            max-height: var(--app-height, 100vh);
+            height: var(--app-height, 100%);
+            max-height: var(--app-height, 100%);
             overflow: hidden;
             overscroll-behavior: none;
         }
@@ -131,8 +131,8 @@
             inset: 0;
             width: 100%;
             max-width: 100%;
-            height: 100%;
-            max-height: var(--app-height, 100vh);
+            height: var(--app-height, 100%);
+            max-height: var(--app-height, 100%);
             min-height: 0;
             margin: 0;
             overflow-x: hidden;
@@ -864,18 +864,6 @@
             align-items: center;
             flex-wrap: wrap;
             gap: 10px;
-        }
-
-        .card-title::after {
-            content: "";
-            display: block;
-            flex: 1 0 100%;
-            width: 3.25em;
-            max-width: 3.25em;
-            height: 2px;
-            margin: 0.15em 0 0;
-            background-image: var(--title-accent-line);
-            border-radius: 1px;
         }
 
         .card-title i {
@@ -2800,6 +2788,15 @@
             color: var(--text-color);
         }
 
+        html:not(.theme-light) .catalog-guide-hero,
+        html:not(.theme-light) .catalog-area-card {
+            background: var(--card-bg);
+        }
+
+        html:not(.theme-light) .catalog-area-card-image--placeholder {
+            background: var(--card-bg);
+        }
+
         .area-district-icon {
             display: inline-flex;
             align-items: center;
@@ -3343,6 +3340,49 @@
             transition: transform 0.22s ease-out;
         }
 
+        .photo-wrap.is-start-focus:not(.is-photo-gesturing) .stage {
+            transition: transform 0.62s cubic-bezier(0.22, 0.82, 0.2, 1);
+        }
+
+        .topo-hold-silhouette {
+            fill: rgba(255, 255, 255, 0.2);
+            stroke: rgba(255, 255, 255, 0.95);
+            stroke-width: 2.5;
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        .topo-hold-wrap.is-silhouette .topo-hold-silhouette {
+            opacity: 1;
+            transform-box: fill-box;
+            transform-origin: center;
+            animation: start-hold-silhouette 1.15s ease-in-out infinite;
+        }
+
+        .topo-hold-wrap.is-silhouette .topo-hold {
+            fill: rgba(255, 255, 255, 0.16);
+            stroke: #ffffff;
+            filter: drop-shadow(0 0 5px rgba(255, 255, 255, 0.95));
+        }
+
+        @keyframes start-hold-silhouette {
+            0%, 100% { opacity: 0.45; }
+            50% { opacity: 1; }
+        }
+
+        .climb-start-holds-ghost {
+            position: fixed;
+            z-index: 1100;
+            margin: 0;
+            object-fit: cover;
+            border-radius: 12px;
+            border: 2px solid rgba(255, 255, 255, 0.92);
+            box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+            pointer-events: none;
+            transform-origin: center center;
+            transition: transform 0.62s cubic-bezier(0.22, 0.82, 0.2, 1), opacity 0.62s ease;
+        }
+
         .photo-wrap.is-photo-cover .stage {
             inset: auto !important;
             left: 50% !important;
@@ -3377,12 +3417,22 @@
 
         .zoom-controls {
             position: absolute;
-            top: 10px;
+            top: auto;
             right: 10px;
+            bottom: 12px;
             z-index: 8;
             display: flex;
             flex-direction: column;
             gap: 4px;
+        }
+
+        .climb-detail-photo-panel:has(.climb-detail-photo-swipe-hint:not(.hidden)) .zoom-controls {
+            bottom: 40px;
+        }
+
+        .climb-detail-photo-panel:has(.climb-start-holds:not(.hidden)) .zoom-controls {
+            right: calc(min(34%, 132px) + 18px);
+            bottom: 40px;
         }
 
         .zoom-controls button {
@@ -3631,6 +3681,155 @@
             touch-action: none;
             align-items: stretch;
             justify-content: stretch;
+        }
+
+        .climb-start-holds {
+            position: absolute;
+            right: 10px;
+            bottom: 36px;
+            z-index: 8;
+            width: min(34%, 132px);
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+
+        .climb-start-holds-frame {
+            position: relative;
+            display: block;
+            width: 100%;
+            aspect-ratio: 1;
+            padding: 0;
+            border: 2px solid rgba(255, 255, 255, 0.88);
+            border-radius: 12px;
+            overflow: hidden;
+            background: #111;
+            box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+            cursor: pointer;
+        }
+
+        .climb-start-holds-frame img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: block;
+        }
+
+        .climb-start-holds-label,
+        .climb-start-holds-empty-label {
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            padding: 3px 6px;
+            font-size: 10px;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+            color: #fff;
+            background: linear-gradient(180deg, transparent, rgba(0, 0, 0, 0.72));
+            pointer-events: none;
+        }
+
+        .climb-start-holds-empty-label {
+            display: none;
+        }
+
+        .climb-start-holds.is-empty .climb-start-holds-frame img,
+        .climb-start-holds.is-empty .climb-start-holds-label,
+        .climb-start-holds.is-empty .climb-start-holds-admin {
+            display: none;
+        }
+
+        .climb-start-holds.is-empty .climb-start-holds-frame {
+            border-style: dashed;
+            background: rgba(0, 0, 0, 0.55);
+        }
+
+        .climb-start-holds.is-empty .climb-start-holds-empty-label {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            inset: 0;
+            bottom: auto;
+            padding: 8px;
+            text-align: center;
+            background: none;
+            line-height: 1.25;
+        }
+
+        .climb-start-holds.is-empty .climb-start-holds-add {
+            position: absolute;
+            inset: 0;
+            margin: 0;
+            cursor: pointer;
+        }
+
+        .climb-start-holds-admin {
+            display: flex;
+            gap: 4px;
+        }
+
+        .climb-start-holds-add,
+        .climb-start-holds-delete,
+        #climbStartHoldsDelete {
+            flex: 1;
+            border: 0;
+            border-radius: 8px;
+            background: rgba(0, 0, 0, 0.72);
+            color: #fff;
+            font: inherit;
+            font-size: 11px;
+            padding: 4px 6px;
+            text-align: center;
+            cursor: pointer;
+        }
+
+        .climb-start-holds-viewer {
+            position: fixed;
+            inset: 0;
+            z-index: 1200;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 28px 16px 48px;
+            background: rgba(0, 0, 0, 0.88);
+        }
+
+        .climb-start-holds-viewer.hidden {
+            display: none;
+        }
+
+        .climb-start-holds-viewer img {
+            max-width: min(92vw, 720px);
+            max-height: min(78vh, 720px);
+            object-fit: contain;
+            border-radius: 12px;
+        }
+
+        .climb-start-holds-viewer-close {
+            position: absolute;
+            top: 12px;
+            right: 12px;
+            width: 40px;
+            height: 40px;
+            border: 0;
+            border-radius: 999px;
+            background: rgba(255, 255, 255, 0.14);
+            color: #fff;
+            font-size: 24px;
+            line-height: 1;
+            cursor: pointer;
+        }
+
+        .climb-start-holds-viewer-caption {
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: 16px;
+            text-align: center;
+            color: rgba(255, 255, 255, 0.8);
+            font-size: 13px;
         }
 
         .climb-detail-media-tile--photo .climb-detail-photo-swipe-hint {
@@ -9034,6 +9233,391 @@
             margin: 12px 0 16px;
         }
 
+        .profile-style-rings {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 10px;
+            margin: 0 0 16px;
+        }
+
+        .profile-style-rings:empty {
+            display: none;
+        }
+
+        .profile-style-ring-card {
+            padding: 12px 10px 10px;
+            border-radius: 16px;
+            background: var(--surface-elevated);
+            border: 1px solid var(--border-color);
+            min-width: 0;
+        }
+
+        .profile-style-ring-title {
+            margin: 0 0 8px;
+            font-size: 13px;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+            color: var(--light-text);
+        }
+
+        .profile-style-ring-visual {
+            position: relative;
+            width: min(83px, 100%);
+            margin: 0 auto 8px;
+            aspect-ratio: 1;
+        }
+
+        .profile-style-ring-svg {
+            display: block;
+            width: 100%;
+            height: 100%;
+            transform: rotate(-90deg);
+        }
+
+        .profile-style-ring-track,
+        .profile-style-ring-progress {
+            fill: none;
+            stroke-width: 11;
+            stroke-linecap: round;
+        }
+
+        .profile-style-ring-track {
+            opacity: 0.22;
+        }
+
+        .profile-style-ring-center {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            pointer-events: none;
+        }
+
+        .profile-style-ring-center strong {
+            font-size: 13px;
+            line-height: 1;
+        }
+
+        .profile-style-ring-center span {
+            margin-top: 1px;
+            font-size: 8px;
+            color: var(--light-text);
+        }
+
+        .profile-style-ring-legend {
+            display: grid;
+            gap: 4px;
+        }
+
+        .profile-style-ring-legend-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            font-size: 12px;
+            color: var(--text-color);
+        }
+
+        .profile-style-ring-legend-item span {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            min-width: 0;
+        }
+
+        .profile-style-ring-legend-item i {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            flex: 0 0 8px;
+        }
+
+        .profile-style-ring-legend-item strong {
+            font-size: 12px;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .profile-activity {
+            margin: 0 0 16px;
+            padding: 10px;
+            border-radius: 12px;
+            background: var(--surface-elevated);
+            border: 1px solid var(--border-color);
+        }
+
+        .profile-activity:empty {
+            display: none;
+        }
+
+        .profile-activity-head {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 6px;
+            margin-bottom: 6px;
+        }
+
+        .profile-activity-title {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            min-width: 0;
+        }
+
+        .profile-activity-title strong {
+            font-size: 14px;
+        }
+
+        .profile-activity-title span {
+            font-size: 11px;
+            color: var(--light-text);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .profile-activity-nav {
+            display: flex;
+            gap: 2px;
+            flex-shrink: 0;
+        }
+
+        .profile-activity-nav .btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-width: 24px;
+            padding: 2px 5px;
+            font-size: 11px;
+        }
+
+        .profile-activity-chart {
+            display: flex;
+            gap: 5px;
+            height: 112px;
+        }
+
+        .profile-activity-axis {
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            height: calc(100% - 26px);
+            font-size: 10px;
+            color: var(--light-text);
+            text-align: right;
+            min-width: 14px;
+        }
+
+        .profile-activity-axis span {
+            line-height: 0;
+        }
+
+        .profile-activity-plot {
+            position: relative;
+            flex: 1;
+            min-width: 0;
+        }
+
+        .profile-activity-grid {
+            position: absolute;
+            inset: 0 0 26px;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            pointer-events: none;
+        }
+
+        .profile-activity-grid span {
+            height: 0;
+            border-top: 1px solid var(--border-color);
+        }
+
+        .profile-activity-cols {
+            position: relative;
+            display: grid;
+            grid-template-columns: repeat(14, minmax(0, 1fr));
+            height: 100%;
+        }
+
+        .profile-activity-col {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 2px;
+            min-width: 0;
+            padding: 0;
+            border: 0;
+            background: none;
+            color: var(--light-text);
+            font: inherit;
+            cursor: pointer;
+        }
+
+        .profile-activity-bar {
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            justify-content: flex-end;
+            width: 60%;
+            max-width: 14px;
+            height: calc(100% - 26px);
+            border-radius: 5px;
+            outline: 2px solid transparent;
+            outline-offset: 1px;
+            transition: var(--transition);
+        }
+
+        .profile-activity-col.is-selected .profile-activity-bar {
+            outline-color: var(--light-text);
+            background: rgba(255, 255, 255, 0.06);
+        }
+
+        html.theme-light .profile-activity-col.is-selected .profile-activity-bar,
+        html.theme-light .profile-activity-item {
+            background: var(--accent-soft);
+        }
+
+        .profile-activity-stack {
+            display: flex;
+            flex-direction: column;
+            width: 100%;
+            border-radius: 6px 6px 2px 2px;
+            overflow: hidden;
+        }
+
+        .profile-activity-seg {
+            display: block;
+            flex-basis: 0;
+            width: 100%;
+        }
+
+        .profile-activity-seg--route {
+            background: var(--route-color);
+        }
+
+        .profile-activity-seg--boulder {
+            background: var(--boulder-color);
+        }
+
+        .profile-activity-count {
+            position: absolute;
+            left: 50%;
+            transform: translate(-50%, -1px);
+            font-size: 9px;
+            font-weight: 700;
+            color: var(--text-color);
+        }
+
+        .profile-activity-day,
+        .profile-activity-date {
+            font-size: 10px;
+            line-height: 1.15;
+        }
+
+        .profile-activity-day {
+            text-transform: uppercase;
+        }
+
+        .profile-activity-col.is-today .profile-activity-day,
+        .profile-activity-col.is-today .profile-activity-date {
+            color: var(--text-color);
+            font-weight: 700;
+        }
+
+        .profile-activity-legend {
+            display: flex;
+            gap: 10px;
+            margin-top: 4px;
+            font-size: 11px;
+            color: var(--light-text);
+        }
+
+        .profile-activity-legend-item::before {
+            content: '';
+            display: inline-block;
+            width: 8px;
+            height: 8px;
+            margin-right: 4px;
+            border-radius: 2px;
+            vertical-align: -1px;
+        }
+
+        .profile-activity-legend-item--route::before {
+            background: var(--route-color);
+        }
+
+        .profile-activity-legend-item--boulder::before {
+            background: var(--boulder-color);
+        }
+
+        .profile-activity-details {
+            margin-top: 6px;
+            padding-top: 6px;
+            border-top: 1px solid var(--border-color);
+        }
+
+        .profile-activity-details-title {
+            margin-bottom: 4px;
+            font-size: 12px;
+            font-weight: 600;
+        }
+
+        .profile-activity-details-title::first-letter {
+            text-transform: uppercase;
+        }
+
+        .profile-activity-empty {
+            margin: 0;
+            font-size: 12px;
+            color: var(--light-text);
+        }
+
+        .profile-activity-group {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 4px;
+            margin-bottom: 10px;
+        }
+
+        .profile-activity-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            width: 100%;
+            padding: 6px 8px;
+            border: 0;
+            border-radius: 8px;
+            background: rgba(255, 255, 255, 0.05);
+            color: var(--text-color);
+            font: inherit;
+            font-size: 13px;
+            text-align: left;
+            cursor: pointer;
+        }
+
+        .profile-activity-item:disabled {
+            cursor: default;
+            opacity: 0.6;
+        }
+
+        .profile-activity-time {
+            flex-shrink: 0;
+            color: var(--light-text);
+            font-variant-numeric: tabular-nums;
+        }
+
+        .profile-activity-name {
+            flex: 1;
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
         .ranking-hint {
             margin: 0 0 12px;
             padding: 0 4px;
@@ -9526,6 +10110,24 @@
             margin: 0;
             flex: 0 0 auto;
             accent-color: #e8472a;
+        }
+
+        .auth-legal-note,
+        .profile-legal-links {
+            margin: 0 0 14px;
+            font-size: 13px;
+            line-height: 1.45;
+            color: var(--light-text);
+        }
+
+        .auth-legal-note a,
+        .profile-legal-links a {
+            color: var(--primary-color);
+        }
+
+        .profile-legal-links {
+            margin: 14px 0 0;
+            text-align: center;
         }
 
         .auth-hidden-username {
@@ -10377,10 +10979,13 @@
 
         html.app-shell:not(.tg-mini-app) body {
             position: fixed;
-            inset: 0;
+            top: var(--visual-viewport-offset-top, 0px);
+            right: 0;
+            left: 0;
+            bottom: auto;
             width: 100%;
             max-width: none;
-            height: 100%;
+            height: var(--app-height, 100dvh);
             max-height: var(--app-height, 100dvh);
             min-height: 0;
             margin: 0;
@@ -10513,7 +11118,8 @@
         html.app-shell #catalog > .card,
         html.app-shell #map > .card,
         html.app-shell #profile > .card,
-        html.app-shell #ranking > .card {
+        html.app-shell #ranking > .card,
+        html.app-shell #chats > .card {
             background: transparent;
             border: none;
             box-shadow: none;
@@ -10848,9 +11454,480 @@
             -webkit-tap-highlight-color: transparent;
         }
 
-        .app-bottom-nav-btn i {
+        .app-bottom-nav-btn i,
+        .app-bottom-nav-icon {
+            display: block;
             font-size: 18px;
             line-height: 1;
+            width: 22px;
+            height: 22px;
+            flex: 0 0 auto;
+        }
+
+        .chats-card {
+            min-height: calc(100dvh - 140px);
+        }
+
+        html.app-shell.app-shell-chats-tab body {
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        html.app-shell.app-shell-chats-tab .container {
+            display: flex;
+            flex-direction: column;
+            flex: 1 1 auto;
+            min-height: 0;
+            height: 100%;
+            gap: 0;
+            overflow: hidden;
+        }
+
+        html.app-shell.app-shell-chats-tab header {
+            flex: 0 0 auto;
+        }
+
+        html.app-shell #chats.active {
+            display: flex;
+            flex-direction: column;
+            flex: 1 1 auto;
+            min-height: 0;
+            overflow: hidden;
+        }
+
+        html.app-shell .chats-card {
+            display: flex;
+            flex-direction: column;
+            flex: 1 1 auto;
+            min-height: 0;
+            overflow: hidden;
+        }
+
+        html.app-shell.chats-thread-open .chats-head,
+        html.app-shell.chats-create-open .chats-head {
+            display: none;
+        }
+
+        html.app-shell #chatsGuestBlock:not(.hidden),
+        html.app-shell #chatsMainBlock:not(.hidden),
+        html.app-shell #chatsThread:not(.hidden),
+        html.app-shell #chatsCreatePanel:not(.hidden) {
+            display: flex;
+            flex-direction: column;
+            flex: 1 1 auto;
+            min-height: 0;
+            overflow: hidden;
+        }
+
+        html.app-shell .chats-list,
+        html.app-shell #chatsPeopleList {
+            flex: 1 1 0;
+            min-height: 0;
+            overflow-x: hidden;
+            overflow-y: auto;
+            -webkit-overflow-scrolling: touch;
+            overscroll-behavior: contain;
+            touch-action: pan-y;
+        }
+
+        html.app-shell .chats-thread-head,
+        html.app-shell .chats-composer-wrap,
+        html.app-shell .chats-search,
+        html.app-shell .chats-tabs,
+        html.app-shell .chats-create-kinds {
+            flex: 0 0 auto;
+        }
+
+        html.app-shell .chats-messages {
+            flex: 1 1 0;
+            min-height: 0;
+            max-height: none;
+            margin: 0;
+            padding-right: 4px;
+            overflow-x: hidden;
+            overflow-y: auto;
+            -webkit-overflow-scrolling: touch;
+            overscroll-behavior: contain;
+            touch-action: pan-y;
+            scrollbar-width: thin;
+            scrollbar-color: color-mix(in srgb, var(--light-text) 55%, transparent) transparent;
+        }
+
+        html.app-shell .chats-messages::-webkit-scrollbar,
+        html.app-shell .chats-list::-webkit-scrollbar,
+        html.app-shell #chatsPeopleList::-webkit-scrollbar {
+            -webkit-appearance: none;
+            width: 4px;
+        }
+
+        html.app-shell .chats-messages::-webkit-scrollbar-thumb,
+        html.app-shell .chats-list::-webkit-scrollbar-thumb,
+        html.app-shell #chatsPeopleList::-webkit-scrollbar-thumb {
+            background: color-mix(in srgb, var(--light-text) 55%, transparent);
+            border-radius: 999px;
+        }
+
+        html.app-shell .chats-messages::-webkit-scrollbar-track,
+        html.app-shell .chats-list::-webkit-scrollbar-track,
+        html.app-shell #chatsPeopleList::-webkit-scrollbar-track {
+            background: transparent;
+        }
+
+        html.app-shell .chats-messages::before {
+            content: "";
+            margin-top: auto;
+        }
+
+        html.app-shell.chats-thread-open body,
+        html.app-shell.keyboard-open.app-shell-chats-tab body {
+            padding-bottom: env(safe-area-inset-bottom, 0px);
+        }
+
+        html.app-shell.chats-thread-open .app-bottom-nav,
+        html.app-shell.keyboard-open.app-shell-chats-tab .app-bottom-nav {
+            display: none;
+        }
+
+        html.app-shell.chats-thread-open .chats-thread-head {
+            margin-bottom: 8px;
+        }
+
+        html.app-shell.chats-thread-open .chats-composer-wrap {
+            position: relative;
+            z-index: 2;
+            padding-top: 8px;
+            padding-bottom: 8px;
+            background: var(--background-color);
+        }
+
+        html.app-shell.keyboard-open .chats-emoji-picker {
+            max-height: 132px;
+        }
+
+        html.chats-emoji-open .chats-emoji-picker {
+            max-height: min(280px, 42vh);
+        }
+
+        html.chats-emoji-open.app-shell.keyboard-open .chats-emoji-picker {
+            max-height: min(280px, 42vh);
+        }
+
+        .chats-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            margin-bottom: 14px;
+        }
+
+        .chats-title {
+            margin: 0;
+            font-size: 28px;
+            font-weight: 750;
+        }
+
+        .chats-create-btn {
+            border: 0;
+            border-radius: 999px;
+            padding: 8px 14px;
+            background: color-mix(in srgb, var(--primary-color) 14%, transparent);
+            color: var(--primary-color);
+            font: inherit;
+            font-weight: 700;
+            cursor: pointer;
+        }
+
+        .chats-search {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 12px;
+            padding: 10px 12px;
+            border-radius: 14px;
+            background: color-mix(in srgb, var(--light-text) 8%, transparent);
+            color: var(--light-text);
+        }
+
+        .chats-search svg {
+            width: 18px;
+            height: 18px;
+            flex: 0 0 auto;
+        }
+
+        .chats-search input,
+        .chats-plain-input,
+        .chats-composer input {
+            width: 100%;
+            border: 0;
+            background: transparent;
+            color: inherit;
+            font: inherit;
+            outline: none;
+        }
+
+        .chats-plain-input {
+            margin: 8px 0 12px;
+            padding: 10px 12px;
+            border-radius: 12px;
+            background: color-mix(in srgb, var(--light-text) 8%, transparent);
+        }
+
+        .chats-tabs {
+            display: flex;
+            gap: 8px;
+            margin-bottom: 18px;
+        }
+
+        .chats-tab {
+            border: 0;
+            border-radius: 999px;
+            padding: 8px 16px;
+            background: color-mix(in srgb, var(--light-text) 8%, transparent);
+            color: var(--text-color, inherit);
+            font: inherit;
+            font-weight: 650;
+            cursor: pointer;
+        }
+
+        .chats-tab.active {
+            background: var(--card-bg);
+            color: var(--text-color);
+            box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+        }
+
+        .chats-list {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .chats-empty {
+            margin: 72px 0 0;
+            text-align: center;
+            color: var(--light-text);
+        }
+
+        .chats-result-heading,
+        .chats-search-note {
+            margin: 4px 0;
+            color: var(--light-text);
+            font-size: 13px;
+        }
+
+        .chats-row {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 2px;
+            width: 100%;
+            padding: 12px;
+            border: 0;
+            border-radius: 14px;
+            background: color-mix(in srgb, var(--light-text) 7%, transparent);
+            color: inherit;
+            text-align: left;
+            font: inherit;
+            cursor: pointer;
+        }
+
+        .chats-row span {
+            color: var(--light-text);
+            font-size: 13px;
+        }
+
+        .chats-thread-head {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 12px;
+        }
+
+        .chats-thread-head strong {
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+
+        .chats-messages {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            min-height: 220px;
+            max-height: calc(100dvh - 280px);
+            overflow: auto;
+            margin-bottom: 12px;
+        }
+
+        .chats-bubble {
+            max-width: 82%;
+            padding: 8px 10px;
+            border-radius: 14px;
+            background: color-mix(in srgb, var(--light-text) 10%, transparent);
+        }
+
+        .chats-bubble.mine {
+            align-self: flex-end;
+            background: color-mix(in srgb, var(--primary-color) 18%, transparent);
+        }
+
+        .chats-bubble small {
+            display: block;
+            margin-bottom: 2px;
+            color: var(--light-text);
+            font-size: 11px;
+        }
+
+        .chats-composer-wrap {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .chats-composer {
+            display: flex;
+            gap: 8px;
+            align-items: center;
+        }
+
+        .chats-input-wrap {
+            position: relative;
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+
+        .chats-composer input {
+            padding: 10px 42px 10px 12px;
+            border-radius: 12px;
+            background: color-mix(in srgb, var(--light-text) 8%, transparent);
+            box-sizing: border-box;
+        }
+
+        .chats-attach-btn,
+        .chats-emoji-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            border: 0;
+            color: var(--text-color);
+            cursor: pointer;
+        }
+
+        .chats-attach-btn {
+            flex: 0 0 42px;
+            width: 42px;
+            height: 42px;
+            border-radius: 12px;
+            background: color-mix(in srgb, var(--light-text) 8%, transparent);
+        }
+
+        .chats-emoji-btn {
+            position: absolute;
+            top: 50%;
+            right: 4px;
+            width: 34px;
+            height: 34px;
+            transform: translateY(-50%);
+            border-radius: 10px;
+            background: transparent;
+        }
+
+        .chats-attach-btn svg,
+        .chats-emoji-btn svg {
+            width: 24px;
+            height: 24px;
+            display: block;
+        }
+
+        .chats-emoji-btn[aria-expanded="true"] {
+            background: color-mix(in srgb, var(--primary-color) 18%, transparent);
+        }
+
+        .chats-attach-preview {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+        }
+
+        .chats-attach-preview.hidden {
+            display: none;
+        }
+
+        .chats-attach-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            max-width: 100%;
+            padding: 4px 8px;
+            border-radius: 999px;
+            background: color-mix(in srgb, var(--light-text) 10%, transparent);
+            font-size: 12px;
+        }
+
+        .chats-attach-chip button {
+            border: 0;
+            background: transparent;
+            color: var(--light-text);
+            cursor: pointer;
+        }
+
+        .chats-bubble-attachments {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            margin-top: 6px;
+        }
+
+        .chats-bubble-attachments img,
+        .chats-bubble-attachments video {
+            max-width: 100%;
+            max-height: 240px;
+            border-radius: 10px;
+            background: #000;
+        }
+
+        .chats-bubble-attachments video {
+            width: 100%;
+        }
+
+        .chats-emoji-picker {
+            display: grid;
+            grid-template-columns: repeat(8, minmax(0, 1fr));
+            gap: 4px;
+            max-height: 228px;
+            overflow: auto;
+            padding: 8px;
+            border-radius: 14px;
+            background: color-mix(in srgb, var(--light-text) 8%, transparent);
+        }
+
+        .chats-emoji-picker.hidden {
+            display: none;
+        }
+
+        .chats-emoji-option {
+            height: 36px;
+            border: 0;
+            border-radius: 10px;
+            background: transparent;
+            font-size: 22px;
+            line-height: 1;
+            cursor: pointer;
+        }
+
+        .chats-emoji-option:hover,
+        .chats-emoji-option:focus-visible {
+            background: color-mix(in srgb, var(--light-text) 12%, transparent);
+        }
+
+        .chats-create-kinds {
+            display: flex;
+            gap: 8px;
+            margin-bottom: 8px;
+        }
+
+        .chats-guest {
+            padding: 28px 8px;
+            text-align: center;
         }
 
         .app-bottom-nav-btn.active {

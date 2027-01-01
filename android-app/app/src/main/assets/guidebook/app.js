@@ -256,11 +256,17 @@
             let _tgLastViewportHeight = 0;
             let _tgViewportResizeTimer = null;
             function syncTelegramViewport() {
-                const h = tg.viewportStableHeight || tg.viewportHeight;
+                const current = Number(tg.viewportHeight) || 0;
+                const stable = Number(tg.viewportStableHeight) || 0;
+                const emojiOpen = document.documentElement.classList.contains('chats-emoji-open');
+                const keyboardVisible = current > 0 && stable > 0 && current < stable - 40;
+                const keyboardOpen = !emojiOpen && keyboardVisible;
+                const h = keyboardVisible ? current : (stable || current);
                 if (!h || h <= 0) return;
                 if (Math.abs(h - _tgLastViewportHeight) < 2) return;
                 _tgLastViewportHeight = h;
                 document.documentElement.style.setProperty('--app-height', `${h}px`);
+                document.documentElement.classList.toggle('keyboard-open', keyboardOpen);
                 clearTimeout(_tgViewportResizeTimer);
                 _tgViewportResizeTimer = setTimeout(() => {
                     _tgViewportResizeTimer = null;
@@ -652,10 +658,15 @@
             const mapActive = !!document.getElementById('map')?.classList.contains('active');
             root.classList.toggle('app-shell-map-tab', !!mapActive && !overlay);
             root.classList.toggle('app-shell-catalog-tab', !!catalogActive && !overlay);
+            root.classList.toggle('app-shell-chats-tab', overlay === 'chats');
+            if (app && typeof app.syncChatsChrome === 'function') {
+                app.syncChatsChrome();
+            }
             document.querySelectorAll('.app-bottom-nav-btn').forEach((btn) => {
                 const nav = btn.dataset.appNav;
                 let active = false;
                 if (overlay === 'profile' && nav === 'profile') active = true;
+                else if (overlay === 'chats' && nav === 'chats') active = true;
                 else if (!overlay && catalogActive && nav === 'catalog') active = true;
                 else if (!overlay && mapActive && nav === 'map') active = true;
                 btn.classList.toggle('active', active);
@@ -4156,6 +4167,7 @@
                 climbName: p.climb_name || '',
                 climbCategory: p.climb_category || '',
                 imageData: p.image_url,
+                photoRole: p.photo_role || '',
                 description: p.description || '',
                 fileName: p.file_name || '',
                 fileType: p.mime_type || '',
@@ -4203,6 +4215,10 @@
             return photoMayHaveImage(photo);
         }
 
+        function isStartHoldsPhoto(photo) {
+            return String(photo?.photoRole || photo?.photo_role || '') === 'start_holds';
+        }
+
         /** Обложка сектора: первое фото трассы/боулдера, иначе обложка района. */
         function pickSectorCoverUrl(sectorId) {
             const sid = Number(sectorId);
@@ -4211,7 +4227,9 @@
             const tryClimbs = (climbType, climbs) => {
                 for (const climb of climbs) {
                     const p = photos.find(
-                        (ph) => ph.type === climbType && String(ph.climbId) === String(climb.id)
+                        (ph) => ph.type === climbType
+                            && String(ph.climbId) === String(climb.id)
+                            && !isStartHoldsPhoto(ph)
                     );
                     const url = resolvePhotoDisplayUrl(p?.imageData);
                     if (url) return url;
@@ -4289,7 +4307,7 @@
 
         function pickClimbDetailPhoto(photos, preferPhotoId) {
             if (!Array.isArray(photos) || !photos.length) return null;
-            const withImage = photos.filter(photoHasDisplayImage);
+            const withImage = photos.filter((p) => photoHasDisplayImage(p) && !isStartHoldsPhoto(p));
             if (preferPhotoId) {
                 const preferred = withImage.find((p) => String(p.id) === String(preferPhotoId));
                 if (preferred) return preferred;
@@ -5693,6 +5711,7 @@
             const rPx = labeled ? TOPO_MARKUP.labeledHoldRadiusPx : TOPO_MARKUP.holdRadiusPx;
             const g = topoScreenGroup(NS, nx, ny, geom);
             g.setAttribute('class', labeled ? 'topo-hold-wrap topo-hold-wrap--labeled' : 'topo-hold-wrap');
+            if (labelText === 'Старт') g.classList.add('topo-hold-wrap--start');
             const c = document.createElementNS(NS, 'circle');
             c.setAttribute('class', labeled ? 'topo-hold topo-hold--labeled' : 'topo-hold');
             c.setAttribute('cx', '0');
@@ -5701,6 +5720,14 @@
             c.setAttribute('fill', TOPO_MARKUP.holdFill);
             c.setAttribute('stroke', TOPO_MARKUP.holdStroke);
             c.setAttribute('stroke-width', String(TOPO_MARKUP.holdStrokePx));
+            if (labelText === 'Старт') {
+                const halo = document.createElementNS(NS, 'circle');
+                halo.setAttribute('class', 'topo-hold-silhouette');
+                halo.setAttribute('cx', '0');
+                halo.setAttribute('cy', '0');
+                halo.setAttribute('r', String(Math.round(rPx * 1.9)));
+                g.appendChild(halo);
+            }
             g.appendChild(c);
 
             if (labelText) {
@@ -6604,6 +6631,10 @@
                 if (document.getElementById('profile')?.classList.contains('active')) {
                     void this.renderProfileTab();
                 }
+                if (document.getElementById('chats')?.classList.contains('active')) {
+                    this.showChatsList();
+                    void this.renderChatsTab();
+                }
             }
 
             authDialogId(kind) {
@@ -6622,7 +6653,24 @@
                 return '';
             }
 
-            openAuthDialog(kind = 'login') {
+            setAuthLoginMode(admin) {
+                const title = document.getElementById('authLoginTitle');
+                const label = document.querySelector('label[for="authLoginEmail"]');
+                const input = document.getElementById('authLoginEmail');
+                if (title) title.textContent = admin ? 'Вход администратора' : 'Вход';
+                if (label) label.textContent = admin ? 'Логин' : 'Почта';
+                if (input) {
+                    input.type = admin ? 'text' : 'email';
+                    input.inputMode = admin ? 'text' : 'email';
+                    input.placeholder = admin ? 'admin' : 'you@example.com';
+                    input.title = admin ? 'Логин: admin или email администратора' : '';
+                }
+                document.getElementById('authLoginForgotBtn')?.classList.toggle('hidden', !!admin);
+                document.querySelector('#authLoginDialog .auth-switch')?.classList.toggle('hidden', !!admin);
+            }
+
+            openAuthDialog(kind = 'login', { admin = false } = {}) {
+                if (kind === 'login') this.setAuthLoginMode(admin);
                 const targetId = this.authDialogId(kind);
                 const email = this.currentAuthEmailDraft();
                 ['authLoginDialog', 'authRegisterDialog', 'authResetDialog'].forEach((id) => {
@@ -6941,7 +6989,7 @@
                 const passwordEl = document.getElementById('authLoginPassword');
                 if (emailEl) emailEl.value = '';
                 if (passwordEl) passwordEl.value = '';
-                this.openAuthDialog('login');
+                this.openAuthDialog('login', { admin: true });
                 this.showToast('Вход администратора: введите логин и пароль');
             }
 
@@ -11071,7 +11119,7 @@
 
             selectMapPinAddKind(kind) {
                 if (!this.isAdmin()) return;
-                const next = ['area', 'sector', 'sector_route', 'sector_boulder', 'boulder'].includes(kind) ? kind : null;
+                const next = ['area', 'sector', 'sector_route', 'sector_boulder', 'route', 'boulder'].includes(kind) ? kind : null;
                 if (!next) return;
                 this._mapPinAddMenuOpen = false;
                 this._mapPinAddKind = next === 'sector' ? 'sector_route' : next;
@@ -11081,11 +11129,14 @@
                     area: 'район',
                     sector_route: 'сектор трудности',
                     sector_boulder: 'сектор боулдеринга',
+                    route: 'трудность',
                     boulder: 'боулдеринг'
                 };
                 this.updateMapStatus(this._mapPinAddKind === 'boulder'
                     ? 'Кликните по карте — новая точка. Клик по уже существующей точке боулдера добавит боулдер на неё.'
-                    : `Кликните на карте — поставить ${labels[this._mapPinAddKind]}.`);
+                    : (this._mapPinAddKind === 'route'
+                        ? 'Кликните по карте — новая трасса. Затем выберите сектор или создайте новый.'
+                        : `Кликните на карте — поставить ${labels[this._mapPinAddKind]}.`));
             }
 
             catalogPinChoices(kind) {
@@ -11178,38 +11229,93 @@
                     }
                     return;
                 }
-                if (kind === 'boulder') {
-                    let sectorId = this.mapPinSectorId();
-                    if (!sectorId) {
-                        const areaId = this.mapPinAreaId();
-                        const sectors = getSectors().filter((sector) => !areaId || Number(sector.areaId) === areaId);
-                        if (!sectors.length) {
-                            this.showToast('Сначала поставьте сектор, затем боулдеринг', true);
-                            return;
-                        }
-                        const pick = await this.promptMapTextInput({
-                            title: 'Сектор для боулдеринга',
-                            selectLabel: 'Сектор',
-                            selectOptions: sectors.map((sector) => ({ value: sector.id, label: sector.name })),
-                            defaultSelectValue: sectors[0]?.id,
-                            hideTextInput: true,
-                            hint: 'Новый боулдеринг появится в этом секторе.'
-                        });
-                        if (!pick?.selectValue) return;
-                        sectorId = Number(pick.selectValue);
+                if (kind === 'boulder' || kind === 'route') {
+                    const picked = await this.pickSectorForNewClimb(kind, lat, lng);
+                    if (!picked) return;
+                    if (kind === 'route') {
+                        this.quickAddRouteInSector(picked);
+                        const input = document.getElementById('quickRouteCoordinates');
+                        if (input) input.value = loc;
+                        const subtitle = document.getElementById('quickRouteDialogSubtitle');
+                        if (subtitle) subtitle.textContent = 'Новая трасса на карте — укажите название и категорию';
+                    } else {
+                        this.quickAddBoulderInSector(picked);
+                        this._lockBoulderPin = null;
+                        const input = document.getElementById('quickBoulderCoordinates');
+                        if (input) input.value = loc;
+                        const subtitle = document.getElementById('quickBoulderDialogSubtitle');
+                        if (subtitle) subtitle.textContent = 'Новая точка на карте — укажите название и категорию';
                     }
-                    if (!Number.isFinite(sectorId) || sectorId <= 0) return;
-                    this.quickAddBoulderInSector(sectorId);
-                    this._lockBoulderPin = null;
-                    const input = document.getElementById('quickBoulderCoordinates');
-                    if (input) input.value = loc;
-                    const subtitle = document.getElementById('quickBoulderDialogSubtitle');
-                    if (subtitle) subtitle.textContent = 'Новая точка на карте — укажите название и категорию';
                 }
+            }
+
+            async pickSectorForNewClimb(climbKind, lat, lng) {
+                let sectorId = climbKind === 'boulder' ? this.mapPinSectorId() : 0;
+                if (sectorId) return sectorId;
+                const areaId = this.mapPinAreaId();
+                const sectors = getSectors().filter((sector) => !areaId || Number(sector.areaId) === Number(areaId));
+                const pick = await this.promptMapTextInput({
+                    title: climbKind === 'route' ? 'Сектор для трудности' : 'Сектор для боулдеринга',
+                    selectLabel: 'Сектор',
+                    selectOptions: [
+                        { value: '__new_sector__', label: 'Новый сектор' },
+                        ...sectors.map((sector) => ({ value: sector.id, label: sector.name }))
+                    ],
+                    defaultSelectValue: sectors[0]?.id || '__new_sector__',
+                    hideTextInput: true,
+                    hint: climbKind === 'route'
+                        ? 'Новая трасса появится в этом секторе. Можно создать новый.'
+                        : 'Новый боулдеринг появится в этом секторе. Можно создать новый.'
+                });
+                if (!pick?.selectValue) return 0;
+                if (String(pick.selectValue) !== '__new_sector__') {
+                    const id = Number(pick.selectValue);
+                    return Number.isFinite(id) && id > 0 ? id : 0;
+                }
+                let targetAreaId = areaId || Number(sectors[0]?.areaId) || 0;
+                if (!targetAreaId) {
+                    const areas = getAreas();
+                    if (!areas.length) {
+                        this.showToast('Сначала создайте район', true);
+                        return 0;
+                    }
+                    const areaPick = await this.promptMapTextInput({
+                        title: 'Район для сектора',
+                        selectLabel: 'Район',
+                        selectOptions: areas.map((area) => ({ value: area.id, label: area.name })),
+                        defaultSelectValue: areas[0]?.id,
+                        hideTextInput: true,
+                        hint: 'Новый сектор будет в этом районе.'
+                    });
+                    if (!areaPick?.selectValue) return 0;
+                    targetAreaId = Number(areaPick.selectValue);
+                }
+                if (!Number.isFinite(targetAreaId) || targetAreaId <= 0) return 0;
+                this._keepPendingMapPin = true;
+                this._pendingMapPinCreate = {
+                    kind: climbKind === 'route' ? 'climb_route' : 'climb_boulder',
+                    lat,
+                    lng
+                };
+                this.showAddSectorDialog(targetAreaId);
+                this._keepPendingMapPin = false;
+                const input = document.getElementById('sectorLocation');
+                if (input) input.value = this.formatLocationInput(lat, lng);
+                const title = document.getElementById('sectorDialogTitle');
+                if (title) {
+                    title.textContent = climbKind === 'route'
+                        ? 'Новый сектор трудности'
+                        : 'Новый сектор боулдеринга';
+                }
+                return 0;
             }
 
             async placeCatalogEntityPin(kind, lat, lng) {
                 if (!this.requireAdmin('Добавление метки')) return;
+                if (kind === 'route') {
+                    await this.beginCreateCatalogPin('route', lat, lng);
+                    return;
+                }
                 const placeKind = kind === 'sector' ? 'sector_route' : kind;
                 const choices = this.catalogPinChoices(placeKind);
                 const preferred = choices.find((item) => !item.hasPin) || null;
@@ -13139,6 +13245,8 @@
                     this.openProfileTab();
                 } else if (tabId === 'ranking') {
                     this.openRankingTab();
+                } else if (tabId === 'chats') {
+                    this.openChatsTab();
                 }
             }
 
@@ -13147,6 +13255,8 @@
                 if (profile?.classList.contains('active')) return 'profile';
                 const ranking = document.getElementById('ranking');
                 if (ranking?.classList.contains('active')) return 'ranking';
+                const chats = document.getElementById('chats');
+                if (chats?.classList.contains('active')) return 'chats';
                 return null;
             }
 
@@ -13159,6 +13269,7 @@
             closeOverlayTab() {
                 const overlay = this.getOpenOverlayTabId();
                 if (!overlay) return false;
+                this.stopChatsPolling();
                 const tabId = this._lastMainTabBeforeOverlay || 'catalog';
                 this._lastMainTabBeforeOverlay = 'catalog';
                 document.querySelectorAll('.tab-content').forEach((c) => c.classList.remove('active'));
@@ -13175,6 +13286,7 @@
             }
 
             openProfileTab() {
+                this.stopChatsPolling();
                 if (!this.getOpenOverlayTabId()) this.rememberMainTabBeforeOverlay();
                 document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
                 document.querySelectorAll('.tab-content').forEach((c) => c.classList.remove('active'));
@@ -13188,6 +13300,7 @@
             }
 
             openRankingTab() {
+                this.stopChatsPolling();
                 if (!this.getOpenOverlayTabId()) this.rememberMainTabBeforeOverlay();
                 document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
                 document.querySelectorAll('.tab-content').forEach((c) => c.classList.remove('active'));
@@ -13196,6 +13309,626 @@
                 if (typeof window.syncMainTabChrome === 'function') window.syncMainTabChrome();
                 if (typeof window.syncTelegramMiniAppUi === 'function') {
                     window.syncTelegramMiniAppUi();
+                }
+            }
+
+            openChatsTab() {
+                if (!this.getOpenOverlayTabId()) this.rememberMainTabBeforeOverlay();
+                document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
+                document.querySelectorAll('.tab-content').forEach((c) => c.classList.remove('active'));
+                document.getElementById('chats')?.classList.add('active');
+                document.documentElement.classList.remove('app-shell-global-search-open');
+                this.showChatsList();
+                void this.renderChatsTab();
+                if (typeof window.syncMainTabChrome === 'function') window.syncMainTabChrome();
+                if (typeof window.syncTelegramMiniAppUi === 'function') {
+                    window.syncTelegramMiniAppUi();
+                }
+            }
+
+            stopChatsPolling() {
+                if (this._chatsPoll) {
+                    clearInterval(this._chatsPoll);
+                    this._chatsPoll = null;
+                }
+            }
+
+            syncChatsChrome() {
+                const chatsActive = !!document.getElementById('chats')?.classList.contains('active');
+                const threadOpen = chatsActive && !document.getElementById('chatsThread')?.classList.contains('hidden');
+                const createOpen = chatsActive && !document.getElementById('chatsCreatePanel')?.classList.contains('hidden');
+                const root = document.documentElement;
+                root.classList.toggle('app-shell-chats-tab', chatsActive);
+                root.classList.toggle('chats-thread-open', !!threadOpen);
+                root.classList.toggle('chats-create-open', !!createOpen);
+            }
+
+            showChatsList() {
+                this.stopChatsPolling();
+                this._openChatId = null;
+                this.closeChatEmojiPicker();
+                this.clearChatAttachDraft();
+                document.getElementById('chatsThread')?.classList.add('hidden');
+                document.getElementById('chatsCreatePanel')?.classList.add('hidden');
+                const guest = !this.isLoggedIn();
+                document.getElementById('chatsGuestBlock')?.classList.toggle('hidden', !guest);
+                document.getElementById('chatsMainBlock')?.classList.toggle('hidden', guest);
+                document.getElementById('chatsCreateBtn')?.classList.toggle('hidden', guest);
+                this.syncChatsChrome();
+            }
+
+            async renderChatsTab() {
+                clearTimeout(this._chatsSearchTimer);
+                if (!this.isLoggedIn()) {
+                    this.showChatsList();
+                    return;
+                }
+                const kind = this._chatsKind || 'personal';
+                const search = document.getElementById('chatsSearch');
+                const q = (search?.value || '').trim();
+                const list = document.getElementById('chatsList');
+                if (!list) return;
+                list.innerHTML = `<p class="chats-search-note" role="status">${q ? 'Поиск…' : 'Загрузка чатов…'}</p>`;
+                const request = this._chatsListRequest = Symbol();
+                const term = encodeURIComponent(q);
+                const [chats, people] = await Promise.allSettled([
+                    apiFetchDirect(`/api/chats?kind=${encodeURIComponent(kind)}&q=${term}`),
+                    q ? apiFetchDirect(`/api/chats/people?q=${term}`) : [],
+                ]);
+                if (request !== this._chatsListRequest || (search?.value || '').trim() !== q ||
+                    !this.isLoggedIn() || !document.getElementById('chats')?.classList.contains('active') ||
+                    document.getElementById('chatsMainBlock')?.classList.contains('hidden')) return;
+
+                const chatRows = chats.status === 'fulfilled' ? chats.value : [];
+                const peopleRows = people.status === 'fulfilled' ? people.value : [];
+                const chatResults = chatRows.map((row) => {
+                    const members = Number(row.member_count) || 1;
+                    const memberWord = members % 10 === 1 && members % 100 !== 11
+                        ? 'участник'
+                        : (members % 10 >= 2 && members % 10 <= 4 && (members % 100 < 12 || members % 100 > 14) ? 'участника' : 'участников');
+                    const preview = row.last_message || (kind === 'event' ? `${members} ${memberWord}` : 'Нет сообщений');
+                    return `
+                        <button type="button" class="chats-row" data-chat-id="${this.escapeHtml(row.id)}">
+                            <strong>${this.escapeHtml(row.title)}</strong>
+                            <span>${this.escapeHtml(preview)}</span>
+                        </button>`;
+                }).join('');
+                const peopleResults = peopleRows.map((row) => `
+                    <button type="button" class="chats-row" data-person-id="${this.escapeHtml(row.id)}">
+                        <strong>${this.escapeHtml(row.display_name)}</strong>
+                        <span>Открыть личный чат</span>
+                    </button>`).join('');
+                const notes = [
+                    chats.status === 'rejected' ? 'Не удалось загрузить чаты' : '',
+                    people.status === 'rejected' ? 'Не удалось найти аккаунты. Попробуйте ещё раз.' : '',
+                ].filter(Boolean);
+                if (!chatResults && !peopleResults && !notes.length) {
+                    notes.push(q ? 'Ничего не найдено' : (kind === 'event' ? 'Чатов событий пока нет' : 'Личных чатов пока нет'));
+                }
+                list.innerHTML = [
+                    peopleResults ? '<h3 class="chats-result-heading">Аккаунты</h3>' : '',
+                    peopleResults,
+                    q && chatResults ? `<h3 class="chats-result-heading">${kind === 'event' ? 'Чаты событий' : 'Личные чаты'}</h3>` : '',
+                    chatResults,
+                    ...notes.map((note) => `<p class="${chatResults || peopleResults ? 'chats-search-note' : 'chats-empty'}">${note}</p>`),
+                ].join('');
+            }
+
+            setChatsKind(kind) {
+                this._chatsKind = kind;
+                document.querySelectorAll('[data-chats-kind]').forEach((btn) => {
+                    const on = btn.dataset.chatsKind === kind;
+                    btn.classList.toggle('active', on);
+                    btn.setAttribute('aria-selected', on ? 'true' : 'false');
+                });
+            }
+
+            async openChatThread(chatId, title, kind) {
+                document.getElementById('chatsSearch')?.blur();
+                this._openChatId = chatId;
+                this._openChatKind = kind;
+                this._chatLastId = 0;
+                this.clearChatAttachDraft();
+                document.getElementById('chatsMainBlock')?.classList.add('hidden');
+                document.getElementById('chatsCreatePanel')?.classList.add('hidden');
+                document.getElementById('chatsThread')?.classList.remove('hidden');
+                this.syncChatsChrome();
+                const titleEl = document.getElementById('chatsThreadTitle');
+                if (titleEl) titleEl.textContent = title || 'Чат';
+                document.getElementById('chatsAddMemberBtn')?.classList.toggle('hidden', kind !== 'event');
+                const box = document.getElementById('chatsMessages');
+                if (box) box.innerHTML = '';
+                await this.loadChatMessages(true);
+                this.stopChatsPolling();
+                this._chatsPoll = setInterval(() => { void this.loadChatMessages(false); }, 4000);
+            }
+
+            async loadChatMessages(reset) {
+                if (!this._openChatId) return;
+                const after = reset ? 0 : (this._chatLastId || 0);
+                try {
+                    const rows = await apiFetchDirect(`/api/chats/${encodeURIComponent(this._openChatId)}/messages?after_id=${after}`);
+                    const box = document.getElementById('chatsMessages');
+                    if (!box || !rows.length) return;
+                    if (reset) box.innerHTML = '';
+                    rows.forEach((msg) => {
+                        this._chatLastId = Math.max(this._chatLastId || 0, msg.id);
+                        const bubble = document.createElement('div');
+                        bubble.className = 'chats-bubble' + (msg.mine ? ' mine' : '');
+                        bubble.innerHTML = `<small>${this.escapeHtml(msg.display_name)}</small>${this.escapeHtml(msg.body)}${this.renderChatMessageAttachments(msg.attachments)}`;
+                        box.appendChild(bubble);
+                    });
+                    box.scrollTop = box.scrollHeight;
+                } catch (err) {
+                    this.showToast(err.message || 'Не удалось загрузить сообщения', true);
+                }
+            }
+
+            async searchChatPeople(query, targetId, onPick) {
+                const box = document.getElementById(targetId);
+                if (!box) return;
+                try {
+                    const rows = await apiFetchDirect(`/api/chats/people?q=${encodeURIComponent(query || '')}`);
+                    if (!rows.length) {
+                        box.innerHTML = '<p class="chats-empty">Никого не нашли</p>';
+                        return;
+                    }
+                    box.innerHTML = rows.map((row) => `
+                        <button type="button" class="chats-row" data-person-id="${this.escapeHtml(row.id)}">
+                            <strong>${this.escapeHtml(row.display_name)}</strong>
+                        </button>
+                    `).join('');
+                    box.querySelectorAll('[data-person-id]').forEach((btn) => {
+                        btn.addEventListener('click', () => onPick(btn.dataset.personId, btn.textContent.trim()));
+                    });
+                } catch (err) {
+                    box.innerHTML = `<p class="chats-empty">${this.escapeHtml(err.message || 'Ошибка поиска')}</p>`;
+                }
+            }
+
+            setupChatsUi() {
+                document.getElementById('chatsLoginBtn')?.addEventListener('click', () => this.openAuthDialog('login'));
+                document.getElementById('chatsCreateBtn')?.addEventListener('click', () => {
+                    if (!this.requireLoginForAction()) return;
+                    this._chatAddMode = false;
+                    document.getElementById('chatsMainBlock')?.classList.add('hidden');
+                    document.getElementById('chatsThread')?.classList.add('hidden');
+                    document.getElementById('chatsCreatePanel')?.classList.remove('hidden');
+                    this.syncChatsChrome();
+                    document.getElementById('chatsCreateKinds')?.classList.remove('hidden');
+                    document.getElementById('chatsCreatePersonal')?.classList.add('hidden');
+                    document.getElementById('chatsEventForm')?.classList.add('hidden');
+                    const title = document.getElementById('chatsCreateTitle');
+                    if (title) title.textContent = 'Новый чат';
+                });
+                document.getElementById('chatsCreateBack')?.addEventListener('click', () => {
+                    if (this._chatAddMode && this._openChatId) {
+                        this._chatAddMode = false;
+                        document.getElementById('chatsCreatePanel')?.classList.add('hidden');
+                        document.getElementById('chatsThread')?.classList.remove('hidden');
+                        this.syncChatsChrome();
+                        return;
+                    }
+                    this.showChatsList();
+                    void this.renderChatsTab();
+                });
+                document.getElementById('chatsThreadBack')?.addEventListener('click', () => {
+                    this.showChatsList();
+                    void this.renderChatsTab();
+                });
+                document.querySelectorAll('[data-chats-kind]').forEach((btn) => {
+                    btn.addEventListener('click', () => {
+                        this.setChatsKind(btn.dataset.chatsKind);
+                        void this.renderChatsTab();
+                    });
+                });
+                document.getElementById('chatsSearch')?.addEventListener('input', () => {
+                    clearTimeout(this._chatsSearchTimer);
+                    this._chatsListRequest = null;
+                    const list = document.getElementById('chatsList');
+                    if (list) list.innerHTML = '<p class="chats-search-note" role="status">Поиск…</p>';
+                    this._chatsSearchTimer = setTimeout(() => { void this.renderChatsTab(); }, 200);
+                });
+                document.getElementById('chatsList')?.addEventListener('click', (e) => {
+                    const row = e.target.closest('[data-chat-id], [data-person-id]');
+                    if (!row) return;
+                    const title = row.querySelector('strong')?.textContent || 'Чат';
+                    if (row.dataset.personId) {
+                        void this.startPersonalChat(row.dataset.personId, title);
+                    } else {
+                        void this.openChatThread(row.dataset.chatId, title, this._chatsKind || 'personal');
+                    }
+                });
+                document.querySelectorAll('[data-chats-create]').forEach((btn) => {
+                    btn.addEventListener('click', () => {
+                        const kind = btn.dataset.chatsCreate;
+                        document.getElementById('chatsCreateKinds')?.classList.add('hidden');
+                        document.getElementById('chatsCreatePersonal')?.classList.toggle('hidden', kind !== 'personal');
+                        document.getElementById('chatsEventForm')?.classList.toggle('hidden', kind !== 'event');
+                        const title = document.getElementById('chatsCreateTitle');
+                        if (title) title.textContent = kind === 'event' ? 'Чат события' : 'Личный чат';
+                        if (kind === 'personal') {
+                            const peopleSearch = document.getElementById('chatsPeopleSearch');
+                            if (peopleSearch) peopleSearch.value = '';
+                            void this.searchChatPeople('', 'chatsPeopleList', (id, name) => {
+                                void this.startPersonalChat(id, name);
+                            });
+                        }
+                    });
+                });
+                document.getElementById('chatsPeopleSearch')?.addEventListener('input', (e) => {
+                    const pick = this._chatAddMode
+                        ? (id) => { void this.addChatMember(id); }
+                        : (id, name) => { void this.startPersonalChat(id, name); };
+                    void this.searchChatPeople(e.target.value, 'chatsPeopleList', pick);
+                });
+                document.getElementById('chatsEventForm')?.addEventListener('submit', (e) => {
+                    e.preventDefault();
+                    void this.createEventChat();
+                });
+                document.getElementById('chatsComposer')?.addEventListener('submit', (e) => {
+                    e.preventDefault();
+                    void this.sendChatMessage();
+                });
+                this.bindChatEmojiPicker();
+                this.bindChatAttachPicker();
+                const chatInput = document.getElementById('chatsMessageInput');
+                chatInput?.addEventListener('pointerdown', () => {
+                    if (!this._chatEmojiMode) return;
+                    this._chatEmojiAllowKeyboard = true;
+                    this.closeChatEmojiPicker({ restoreKeyboard: true });
+                });
+                chatInput?.addEventListener('focus', () => {
+                    if (this._chatEmojiMode && !this._chatEmojiAllowKeyboard) {
+                        chatInput.blur();
+                        return;
+                    }
+                    if (this._chatEmojiMode) {
+                        this.closeChatEmojiPicker();
+                    }
+                    this.scheduleKeyboardInsetSync();
+                });
+                chatInput?.addEventListener('blur', () => {
+                    this.scheduleKeyboardInsetSync();
+                });
+                chatInput?.addEventListener('keyup', () => this.rememberChatCaret());
+                chatInput?.addEventListener('click', () => this.rememberChatCaret());
+                chatInput?.addEventListener('input', () => this.rememberChatCaret());
+                document.addEventListener('selectionchange', () => {
+                    if (document.activeElement === chatInput) this.rememberChatCaret();
+                });
+                document.getElementById('chatsAddMemberBtn')?.addEventListener('click', () => {
+                    this._chatAddMode = true;
+                    document.getElementById('chatsThread')?.classList.add('hidden');
+                    document.getElementById('chatsCreatePanel')?.classList.remove('hidden');
+                    document.getElementById('chatsCreateKinds')?.classList.add('hidden');
+                    document.getElementById('chatsEventForm')?.classList.add('hidden');
+                    document.getElementById('chatsCreatePersonal')?.classList.remove('hidden');
+                    const title = document.getElementById('chatsCreateTitle');
+                    if (title) title.textContent = 'Добавить в чат';
+                    const peopleSearch = document.getElementById('chatsPeopleSearch');
+                    if (peopleSearch) peopleSearch.value = '';
+                    void this.searchChatPeople('', 'chatsPeopleList', (id) => { void this.addChatMember(id); });
+                });
+            }
+
+            async startPersonalChat(userId, name) {
+                if (this._startingPersonalChat) return;
+                this._startingPersonalChat = true;
+                try {
+                    const chat = await apiFetchDirect('/api/chats/personal', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ user_id: userId }),
+                    });
+                    if (!document.getElementById('chats')?.classList.contains('active')) return;
+                    this.setChatsKind('personal');
+                    await this.openChatThread(chat.id, chat.title || name, 'personal');
+                } catch (err) {
+                    this.showToast(err.message || 'Не удалось открыть чат', true);
+                } finally {
+                    this._startingPersonalChat = false;
+                }
+            }
+
+            async createEventChat() {
+                const title = (document.getElementById('chatsEventTitle')?.value || '').trim();
+                if (!title) {
+                    this.showToast('Укажите название события', true);
+                    return;
+                }
+                try {
+                    const chat = await apiFetchDirect('/api/chats/event', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ title }),
+                    });
+                    this.setChatsKind('event');
+                    await this.openChatThread(chat.id, chat.title, 'event');
+                } catch (err) {
+                    this.showToast(err.message || 'Не удалось создать чат', true);
+                }
+            }
+
+            async addChatMember(userId) {
+                if (!this._openChatId) return;
+                try {
+                    await apiFetchDirect(`/api/chats/${encodeURIComponent(this._openChatId)}/members`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ user_id: userId }),
+                    });
+                    this._chatAddMode = false;
+                    document.getElementById('chatsCreatePanel')?.classList.add('hidden');
+                    document.getElementById('chatsThread')?.classList.remove('hidden');
+                    this.showToast('Участник добавлен');
+                } catch (err) {
+                    this.showToast(err.message || 'Не удалось добавить', true);
+                }
+            }
+
+            chatEmojiList() {
+                return [
+                    '😀', '😁', '😂', '🤣', '😊', '😍', '😘', '😜',
+                    '🤗', '🤔', '😎', '🥳', '😅', '😢', '😭', '😡',
+                    '👍', '👎', '👏', '🙌', '🙏', '💪', '✌️', '🤝',
+                    '🔥', '⭐', '❤️', '💯', '✅', '❌', '⚡', '🎉',
+                    '🧗', '⛰️', '🪨', '🏕️', '☀️', '🌧️', '❄️', '🌙'
+                ];
+            }
+
+            bindChatEmojiPicker() {
+                const btn = document.getElementById('chatsEmojiBtn');
+                const picker = document.getElementById('chatsEmojiPicker');
+                if (!btn || !picker || btn.dataset.bound === '1') return;
+                btn.dataset.bound = '1';
+                picker.innerHTML = this.chatEmojiList().map((emoji) => (
+                    `<button type="button" class="chats-emoji-option" data-chat-emoji="${emoji}" aria-label="${emoji}">${emoji}</button>`
+                )).join('');
+                btn.addEventListener('pointerdown', () => {
+                    this.rememberChatCaret();
+                });
+                btn.addEventListener('click', () => {
+                    this.toggleChatEmojiPicker();
+                });
+                picker.addEventListener('pointerdown', (e) => {
+                    if (e.target.closest('[data-chat-emoji]')) e.preventDefault();
+                });
+                picker.addEventListener('click', (e) => {
+                    const option = e.target.closest('[data-chat-emoji]');
+                    if (!option) return;
+                    this.insertChatEmoji(option.getAttribute('data-chat-emoji') || '');
+                });
+                document.addEventListener('click', (e) => {
+                    if (picker.classList.contains('hidden')) return;
+                    if (e.target.closest('#chatsEmojiPicker, #chatsEmojiBtn')) return;
+                    if (e.target.closest('#chatsMessageInput')) {
+                        this._chatEmojiAllowKeyboard = true;
+                        this.closeChatEmojiPicker({ restoreKeyboard: true });
+                        return;
+                    }
+                    this.closeChatEmojiPicker();
+                });
+            }
+
+            rememberChatCaret() {
+                const input = document.getElementById('chatsMessageInput');
+                if (!input || document.activeElement !== input) return;
+                const fallback = input.value.length;
+                this._chatCaretStart = input.selectionStart ?? this._chatCaretStart ?? fallback;
+                this._chatCaretEnd = input.selectionEnd ?? this._chatCaretEnd ?? fallback;
+            }
+
+            setChatEmojiButtonState(open) {
+                const btn = document.getElementById('chatsEmojiBtn');
+                if (!btn) return;
+                btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+                btn.setAttribute('aria-label', open ? 'Клавиатура' : 'Смайлики');
+            }
+
+            openChatEmojiPicker() {
+                const picker = document.getElementById('chatsEmojiPicker');
+                const input = document.getElementById('chatsMessageInput');
+                if (!picker) return;
+                if (document.activeElement === input) this.rememberChatCaret();
+                if (this._chatCaretStart == null) {
+                    const fallback = input?.value.length || 0;
+                    this._chatCaretStart = fallback;
+                    this._chatCaretEnd = fallback;
+                }
+                this._chatEmojiMode = true;
+                this._chatEmojiAllowKeyboard = false;
+                picker.classList.remove('hidden');
+                this.setChatEmojiButtonState(true);
+                document.documentElement.classList.add('chats-emoji-open');
+                input?.blur();
+                this.scheduleKeyboardInsetSync();
+            }
+
+            toggleChatEmojiPicker() {
+                const picker = document.getElementById('chatsEmojiPicker');
+                if (!picker) return;
+                if (picker.classList.contains('hidden')) this.openChatEmojiPicker();
+                else this.closeChatEmojiPicker({ restoreKeyboard: true });
+            }
+
+            closeChatEmojiPicker(options = {}) {
+                const restoreKeyboard = !!options.restoreKeyboard;
+                document.getElementById('chatsEmojiPicker')?.classList.add('hidden');
+                this.setChatEmojiButtonState(false);
+                document.documentElement.classList.remove('chats-emoji-open');
+                this._chatEmojiMode = false;
+                this._chatEmojiAllowKeyboard = restoreKeyboard;
+                if (restoreKeyboard) {
+                    const input = document.getElementById('chatsMessageInput');
+                    if (input) {
+                        input.focus({ preventScroll: true });
+                        const start = this._chatCaretStart ?? input.value.length;
+                        const end = this._chatCaretEnd ?? start;
+                        try {
+                            input.setSelectionRange(start, end);
+                        } catch (_) {
+                            /* iOS can reject selection while the keyboard is opening */
+                        }
+                    }
+                }
+                this.scheduleKeyboardInsetSync();
+            }
+
+            insertChatEmoji(emoji) {
+                const input = document.getElementById('chatsMessageInput');
+                if (!input || !emoji) return;
+                const focused = document.activeElement === input;
+                const fallback = input.value.length;
+                const start = focused ? (input.selectionStart ?? fallback) : (this._chatCaretStart ?? fallback);
+                const end = focused ? (input.selectionEnd ?? start) : (this._chatCaretEnd ?? start);
+                const next = `${input.value.slice(0, start)}${emoji}${input.value.slice(end)}`;
+                if (next.length > (input.maxLength || 2000)) return;
+                input.value = next;
+                const pos = start + emoji.length;
+                this._chatCaretStart = pos;
+                this._chatCaretEnd = pos;
+                if (focused && !this._chatEmojiMode) {
+                    input.focus({ preventScroll: true });
+                    input.setSelectionRange(pos, pos);
+                }
+            }
+
+            renderChatMessageAttachments(attachments) {
+                const items = Array.isArray(attachments) ? attachments : [];
+                if (!items.length) return '';
+                const html = items.map((item) => {
+                    const src = this.escapeHtml(resolvePublicMediaUrl(item.file_url));
+                    if (!src) return '';
+                    if (item.media_kind === 'video') {
+                        return `<video controls playsinline preload="metadata" src="${src}"></video>`;
+                    }
+                    return `<img src="${src}" alt="${this.escapeHtml(item.file_name || 'Фото')}">`;
+                }).join('');
+                return html ? `<div class="chats-bubble-attachments">${html}</div>` : '';
+            }
+
+            bindChatAttachPicker() {
+                const btn = document.getElementById('chatsAttachBtn');
+                const input = document.getElementById('chatsAttachInput');
+                const preview = document.getElementById('chatsAttachPreview');
+                if (!btn || !input || btn.dataset.bound === '1') return;
+                btn.dataset.bound = '1';
+                btn.addEventListener('click', () => {
+                    this.closeChatEmojiPicker();
+                    input.click();
+                });
+                input.addEventListener('change', (e) => {
+                    void this.onChatAttachSelected(e);
+                });
+                preview?.addEventListener('click', (e) => {
+                    const removeBtn = e.target.closest('[data-action="remove-chat-draft"]');
+                    if (!removeBtn) return;
+                    const idx = Number(removeBtn.dataset.index);
+                    if (!Number.isFinite(idx)) return;
+                    this._chatDraftAttachments = (this._chatDraftAttachments || []).filter((_, i) => i !== idx);
+                    this.renderChatAttachPreview();
+                });
+            }
+
+            clearChatAttachDraft() {
+                this._chatDraftAttachments = [];
+                const input = document.getElementById('chatsAttachInput');
+                if (input) input.value = '';
+                this.renderChatAttachPreview();
+            }
+
+            renderChatAttachPreview() {
+                const box = document.getElementById('chatsAttachPreview');
+                if (!box) return;
+                const items = this._chatDraftAttachments || [];
+                if (!items.length) {
+                    box.innerHTML = '';
+                    box.classList.add('hidden');
+                    return;
+                }
+                box.classList.remove('hidden');
+                box.innerHTML = items.map((item, index) => `
+                    <span class="chats-attach-chip" data-draft-index="${index}">
+                        ${this.escapeHtml(item.file_name || (item.media_kind === 'video' ? 'Видео' : 'Фото'))}
+                        <button type="button" data-action="remove-chat-draft" data-index="${index}" aria-label="Убрать">&times;</button>
+                    </span>
+                `).join('');
+            }
+
+            async onChatAttachSelected(event) {
+                const input = event?.target;
+                const files = [...(input?.files || [])];
+                if (input) input.value = '';
+                if (!files.length) return;
+                if (!this.requireLoginForAction()) return;
+                if (!this._chatDraftAttachments) this._chatDraftAttachments = [];
+                try {
+                    setGlobalUiBusy(true);
+                    for (const file of files) {
+                        if (this._chatDraftAttachments.length >= 8) {
+                            this.showToast('Можно прикрепить не больше 8 файлов', true);
+                            break;
+                        }
+                        let uploaded;
+                        if (isVideoLikeFile(file)) {
+                            uploaded = await uploadMediaFile(file, 'video');
+                            this._chatDraftAttachments.push({
+                                media_kind: 'video',
+                                file_url: uploaded.url,
+                                file_name: uploaded.file_name || file.name,
+                                mime_type: uploaded.mime_type || file.type || null,
+                                file_size_bytes: uploaded.file_size_bytes || file.size
+                            });
+                        } else {
+                            try {
+                                const processed = await processImageUploadFile(file, 'climb');
+                                uploaded = await uploadImageDataUrlAsMedia(
+                                    processed.data,
+                                    processed.fileName || file.name || 'photo.jpg'
+                                );
+                                this.notifyImageCompressionResult(
+                                    processed.originalSize,
+                                    processed.compressedSize,
+                                    processed.wasLargeInput
+                                );
+                            } catch (_) {
+                                uploaded = await uploadMediaFile(file, 'image');
+                            }
+                            this._chatDraftAttachments.push({
+                                media_kind: 'image',
+                                file_url: uploaded.url,
+                                file_name: uploaded.file_name || file.name,
+                                mime_type: uploaded.mime_type || file.type || null,
+                                file_size_bytes: uploaded.file_size_bytes || file.size
+                            });
+                        }
+                    }
+                    this.renderChatAttachPreview();
+                } catch (err) {
+                    this.showToast(err.message || 'Не удалось прикрепить файл', true);
+                } finally {
+                    setGlobalUiBusy(false);
+                }
+            }
+
+            async sendChatMessage() {
+                const input = document.getElementById('chatsMessageInput');
+                const body = (input?.value || '').trim();
+                const attachments = this._chatDraftAttachments || [];
+                if ((!body && !attachments.length) || !this._openChatId) return;
+                try {
+                    await apiFetchDirect(`/api/chats/${encodeURIComponent(this._openChatId)}/messages`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ body, attachments }),
+                    });
+                    if (input) input.value = '';
+                    this.closeChatEmojiPicker();
+                    this.clearChatAttachDraft();
+                    await this.loadChatMessages(false);
+                } catch (err) {
+                    this.showToast(err.message || 'Не удалось отправить', true);
                 }
             }
 
@@ -13296,15 +14029,80 @@
                 document.documentElement.classList.toggle('catalog-assistant-search-open', !!active);
             }
 
+            isEditableFocused() {
+                const el = document.activeElement;
+                if (!el) return false;
+                const tag = String(el.tagName || '').toUpperCase();
+                return tag === 'INPUT' || tag === 'TEXTAREA' || !!el.isContentEditable;
+            }
+
+            scheduleKeyboardInsetSync() {
+                this.syncKeyboardInset();
+                clearTimeout(this._keyboardInsetSyncTimer);
+                const delays = [80, 240, 480];
+                const run = (index) => {
+                    if (index >= delays.length) return;
+                    this._keyboardInsetSyncTimer = setTimeout(() => {
+                        this.syncKeyboardInset();
+                        run(index + 1);
+                    }, delays[index] - (index ? delays[index - 1] : 0));
+                };
+                run(0);
+            }
+
             syncKeyboardInset() {
                 const root = document.documentElement;
                 const vv = window.visualViewport;
+                const focused = this.isEditableFocused();
                 let inset = 0;
                 if (vv) {
                     inset = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
                 }
-                root.style.setProperty('--keyboard-inset', `${Math.round(inset)}px`);
-                root.classList.toggle('keyboard-open', inset > 40);
+                const tg = window.Telegram && window.Telegram.WebApp;
+                const isTg = root.classList.contains('tg-mini-app');
+                const tgCurrent = Number(tg && tg.viewportHeight) || 0;
+                const tgStable = Number(tg && tg.viewportStableHeight) || 0;
+                const tgKeyboard = isTg && tgCurrent > 0 && tgStable > 0 && tgCurrent < tgStable - 40;
+                if (tgKeyboard) this._tgViewportSawKeyboard = true;
+                // После закрытия клавиатуры iOS иногда оставляет уменьшенный visualViewport.
+                // Если Telegram уже вернул полную высоту, считаем клавиатуру закрытой.
+                let keyboardOpen = focused && inset > 60;
+                if (tgKeyboard) {
+                    keyboardOpen = true;
+                } else if (isTg && this._tgViewportSawKeyboard && tgCurrent >= tgStable - 40) {
+                    keyboardOpen = false;
+                } else if (!focused) {
+                    keyboardOpen = false;
+                }
+                const emojiOpen = root.classList.contains('chats-emoji-open') && !this._chatEmojiAllowKeyboard;
+                if (emojiOpen) {
+                    keyboardOpen = false;
+                    if (focused) document.getElementById('chatsMessageInput')?.blur();
+                }
+                if (!keyboardOpen) this._tgViewportSawKeyboard = false;
+                let height = 0;
+                if (isTg) {
+                    if (keyboardOpen || (emojiOpen && tgKeyboard)) {
+                        height = tgKeyboard ? tgCurrent : Math.round((vv && vv.height) || tgCurrent || window.innerHeight);
+                    } else {
+                        height = tgStable || window.innerHeight;
+                    }
+                } else if (root.classList.contains('app-shell')) {
+                    height = Math.round(keyboardOpen && vv ? vv.height : window.innerHeight);
+                }
+                if (height > 0) {
+                    root.style.setProperty('--app-height', `${Math.round(height)}px`);
+                }
+                root.style.setProperty(
+                    '--visual-viewport-offset-top',
+                    `${keyboardOpen && vv && !isTg ? Math.round(vv.offsetTop || 0) : 0}px`
+                );
+                root.style.setProperty('--keyboard-inset', `${Math.round(keyboardOpen ? inset : 0)}px`);
+                root.classList.toggle('keyboard-open', keyboardOpen);
+                if (!focused && (document.body.scrollTop || window.scrollY)) {
+                    document.body.scrollTop = 0;
+                    window.scrollTo(0, 0);
+                }
             }
 
             openSearchScreen(which = 'catalog') {
@@ -15311,6 +16109,7 @@
                     const pendingPin = !id ? this._pendingMapPinCreate : null;
                     this._pendingMapPinCreate = null;
                     let placedBoulderSector = false;
+                    const climbAfterSector = pendingPin?.kind === 'climb_boulder' || pendingPin?.kind === 'climb_route';
                     if (
                         pendingPin?.kind === 'sector_boulder'
                         && location.latitude != null
@@ -15339,6 +16138,24 @@
                     this.fillSectorSelects();
                     this.renderCatalog();
                     this.updateMapMarkers();
+                    if (climbAfterSector && savedSector?.id != null) {
+                        const loc = this.formatLocationInput(pendingPin.lat, pendingPin.lng);
+                        if (pendingPin.kind === 'climb_route') {
+                            this.quickAddRouteInSector(savedSector.id);
+                            const input = document.getElementById('quickRouteCoordinates');
+                            if (input && loc) input.value = loc;
+                            const subtitle = document.getElementById('quickRouteDialogSubtitle');
+                            if (subtitle) subtitle.textContent = `Новая трасса в секторе «${name}»`;
+                        } else {
+                            this.quickAddBoulderInSector(savedSector.id);
+                            const input = document.getElementById('quickBoulderCoordinates');
+                            if (input && loc) input.value = loc;
+                            const subtitle = document.getElementById('quickBoulderDialogSubtitle');
+                            if (subtitle) subtitle.textContent = `Новый боулдеринг в секторе «${name}»`;
+                        }
+                        this.showToast('Сектор сохранён');
+                        return;
+                    }
                     this.showToast(
                         id
                             ? 'Сектор обновлён'
@@ -15781,7 +16598,7 @@
                     this._photoAlbumNavList = [];
                     return;
                 }
-                const photos = getPhotos();
+                const photos = getPhotos().filter((p) => !isStartHoldsPhoto(p));
                 const filterType = document.querySelector('#photos .filter-btn.active')?.dataset.type || 'all';
                 const searchTerm = (document.getElementById('photoAlbumSearch')?.value || '').trim().toLowerCase();
 
@@ -15880,6 +16697,7 @@
 
             async activateMainTab(tabId, { clickedBtn = null } = {}) {
                 if (!tabId) return;
+                this.stopChatsPolling();
                 document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
                 document.querySelectorAll('.tab-content').forEach((c) => c.classList.remove('active'));
                 const tabBtn = clickedBtn || document.querySelector(`.tab-btn[data-tab="${tabId}"]`);
@@ -15927,11 +16745,17 @@
                     this.openProfileTab();
                     return;
                 }
+                if (navId === 'chats') {
+                    this.openChatsTab();
+                    return;
+                }
                 if (this.getOpenOverlayTabId()) {
                     this._lastMainTabBeforeOverlay = navId;
                 }
+                this.stopChatsPolling();
                 document.getElementById('profile')?.classList.remove('active');
                 document.getElementById('ranking')?.classList.remove('active');
+                document.getElementById('chats')?.classList.remove('active');
                 const openingMap = navId === 'map' && !document.getElementById('map')?.classList.contains('active');
                 if (openingMap) {
                     this.mapCatalogScope = null;
@@ -15975,6 +16799,7 @@
 
             setupEventListeners() {
                 this.setupAuthEventListeners();
+                this.setupChatsUi();
                 document.getElementById('mapDrillBackBtn')?.addEventListener('click', (e) => {
                     e.preventDefault();
                     this.stepBackFromMap();
@@ -16132,6 +16957,7 @@
                             }
                         }
                         else if (action === 'filters') this.openGuideFilters();
+                        else if (action === 'documents') window.location.href = '/legal/';
                         return;
                     }
                     if (e.target.closest('#appMenuBtn')) {
@@ -16522,8 +17348,9 @@
                 bindSearchScreen('global');
                 bindSearchScreen('catalog');
                 this.syncKeyboardInset();
-                window.visualViewport?.addEventListener('resize', () => this.syncKeyboardInset());
-                window.visualViewport?.addEventListener('scroll', () => this.syncKeyboardInset());
+                window.visualViewport?.addEventListener('resize', () => this.scheduleKeyboardInsetSync());
+                window.visualViewport?.addEventListener('scroll', () => this.scheduleKeyboardInsetSync());
+                window.addEventListener('resize', () => this.scheduleKeyboardInsetSync());
                 document.getElementById('globalSearch')?.addEventListener('input', () => {
                     this._activeSearchSource = 'global';
                     this.syncLinkedSearchInputs('global');
@@ -16791,6 +17618,31 @@
                         return;
                     }
                     this.openMapsChooser(target);
+                });
+                document.getElementById('climbStartHoldsOpen')?.addEventListener('click', () => {
+                    const ctx = this._climbDetailContext;
+                    if (!ctx || ctx.climbType !== 'boulder') return;
+                    const photo = this.findStartHoldsPhoto(ctx.climbType, ctx.climbId);
+                    if (photo) {
+                        if (!this.focusMainPhotoOnStartHolds()) this.openStartHoldsViewer();
+                        return;
+                    }
+                    if (this.isAdmin()) document.getElementById('climbStartHoldsFile')?.click();
+                });
+                document.getElementById('climbStartHoldsFile')?.addEventListener('change', (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) void this.uploadStartHoldsPhoto(file);
+                });
+                document.getElementById('climbStartHoldsDelete')?.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    void this.deleteStartHoldsPhoto();
+                });
+                document.getElementById('climbStartHoldsViewerClose')?.addEventListener('click', () => {
+                    this.closeStartHoldsViewer();
+                });
+                document.getElementById('climbStartHoldsViewer')?.addEventListener('click', (e) => {
+                    if (e.target.id === 'climbStartHoldsViewer') this.closeStartHoldsViewer();
                 });
                 document.getElementById('climbDetailEditBtn')?.addEventListener('click', () => {
                     const ctx = this._climbDetailContext;
@@ -17523,6 +18375,11 @@
                         }
                     }
 
+                    if (this._startHoldsSilhouette) {
+                        svg.querySelectorAll('.topo-hold-wrap--start').forEach((el) => {
+                            el.classList.add('is-silhouette');
+                        });
+                    }
                     this.updatePreviewMarkupBadge(previewItem, true);
                 };
 
@@ -17771,7 +18628,7 @@
                         .filter(Boolean);
                 }
                 return (climbPhotos || [])
-                    .filter(photoHasDisplayImage)
+                    .filter((photo) => photoHasDisplayImage(photo) && !isStartHoldsPhoto(photo))
                     .map((photo) => ({
                         photo,
                         climbType,
@@ -17941,6 +18798,7 @@
             }
 
             async applyPhotoGalleryIndex(index) {
+                this.clearStartHoldsFocus();
                 const g = this._photoGallery;
                 if (!g?.entries?.[index]) return;
                 g.index = index;
@@ -18073,7 +18931,198 @@
                 });
             }
 
+            findStartHoldsPhoto(climbType, climbId, photos) {
+                const list = photos || getPhotos();
+                return list.find((p) => (
+                    p.type === climbType
+                    && String(p.climbId) === String(climbId)
+                    && isStartHoldsPhoto(p)
+                    && photoHasDisplayImage(p)
+                )) || null;
+            }
+
+            renderClimbStartHolds(climbType, photos) {
+                const box = document.getElementById('climbStartHolds');
+                const img = document.getElementById('climbStartHoldsImage');
+                const delBtn = document.getElementById('climbStartHoldsDelete');
+                if (!box) return;
+                const ctx = this._climbDetailContext;
+                const isBoulder = climbType === 'boulder';
+                const photo = isBoulder && ctx
+                    ? this.findStartHoldsPhoto(climbType, ctx.climbId, photos)
+                    : null;
+                const show = isBoulder && (photo || this.isAdmin());
+                box.classList.toggle('hidden', !show);
+                box.classList.toggle('is-empty', !photo);
+                if (img) {
+                    if (photo) img.src = resolvePhotoDisplayUrl(photo.imageData);
+                    else img.removeAttribute('src');
+                }
+                if (delBtn) delBtn.classList.toggle('hidden', !photo);
+                this._startHoldsPhotoId = photo ? String(photo.id) : '';
+            }
+
+            clearStartHoldsFocus() {
+                const wrap = document.querySelector('#climbDetailPhotoMount .photo-wrap');
+                this._startHoldsSilhouette = false;
+                document.querySelectorAll('.topo-hold-wrap.is-silhouette').forEach((el) => {
+                    el.classList.remove('is-silhouette');
+                });
+                if (!wrap) return;
+                delete wrap.dataset.startFocus;
+                wrap.classList.remove('is-start-focus');
+                resetPhotoStageZoom(wrap);
+            }
+
+            flyStartHoldsThumb(screenX, screenY) {
+                const frame = document.getElementById('climbStartHoldsOpen');
+                const img = document.getElementById('climbStartHoldsImage');
+                if (!frame || !img?.getAttribute('src')) return;
+                document.querySelectorAll('.climb-start-holds-ghost').forEach((el) => el.remove());
+                const from = frame.getBoundingClientRect();
+                if (from.width < 8) return;
+                const ghost = img.cloneNode(true);
+                ghost.className = 'climb-start-holds-ghost';
+                ghost.style.left = `${from.left}px`;
+                ghost.style.top = `${from.top}px`;
+                ghost.style.width = `${from.width}px`;
+                ghost.style.height = `${from.height}px`;
+                document.body.appendChild(ghost);
+                const size = 52;
+                const dx = screenX - (from.left + from.width / 2);
+                const dy = screenY - (from.top + from.height / 2);
+                requestAnimationFrame(() => {
+                    ghost.style.transform = `translate(${dx}px, ${dy}px) scale(${size / from.width})`;
+                    ghost.style.opacity = '0';
+                });
+                window.setTimeout(() => ghost.remove(), 700);
+            }
+
+            focusMainPhotoOnStartHolds() {
+                const mount = document.getElementById('climbDetailPhotoMount');
+                const wrap = mount?.querySelector('.photo-wrap');
+                const ctx = this._climbDetailContext;
+                if (!wrap || !ctx || ctx.climbType !== 'boulder') return false;
+                if (wrap.dataset.startFocus === '1') {
+                    this.clearStartHoldsFocus();
+                    return true;
+                }
+                const photo = getPhotos().find((p) => String(p.id) === String(ctx.shownPhotoId) && !isStartHoldsPhoto(p))
+                    || getPhotos().find((p) => p.type === 'boulder' && String(p.climbId) === String(ctx.climbId) && !isStartHoldsPhoto(p) && p.markup);
+                const markup = normalizePhotoMarkup(photo?.markup, 'boulder');
+                const holds = markup?.startHolds || [];
+                if (!holds.length) return false;
+                const cover = syncPhotoCoverBox(wrap);
+                const geom = getMarkupStageGeometry(mount);
+                if (!cover || !isMarkupStageReady(geom)) return false;
+                const points = holds.map((p) => (
+                    markup.coordSpace === 'image' ? p : boulderStoredToImageNorm(p, geom, false)
+                ));
+                const xs = points.map((p) => Number(p.x) * cover.baseW);
+                const ys = points.map((p) => Number(p.y) * cover.baseH);
+                const minX = Math.min(...xs);
+                const maxX = Math.max(...xs);
+                const minY = Math.min(...ys);
+                const maxY = Math.max(...ys);
+                const cx = (minX + maxX) / 2;
+                const cy = (minY + maxY) / 2;
+                const boxW = Math.max(72, maxX - minX + 120);
+                const boxH = Math.max(72, maxY - minY + 120);
+                let scale = Math.min((cover.viewW * 0.62) / boxW, (cover.viewH * 0.62) / boxH);
+                scale = Math.max(1.35, Math.min(4.2, scale));
+                const z = getPhotoZoomState(wrap);
+                z.scale = scale;
+                z.tx = -((cx - cover.baseW / 2) * scale);
+                z.ty = -((cy - cover.baseH / 2) * scale);
+                clampPhotoStagePan(wrap);
+                wrap.classList.add('is-start-focus');
+                wrap.dataset.startFocus = '1';
+                this._startHoldsSilhouette = true;
+                applyPhotoStageTransform(wrap);
+                mount.querySelectorAll('.topo-hold-wrap--start').forEach((el) => el.classList.add('is-silhouette'));
+                const rect = wrap.getBoundingClientRect();
+                const screenX = rect.left + rect.width / 2 + z.tx + (cx - cover.baseW / 2) * z.scale;
+                const screenY = rect.top + rect.height / 2 + z.ty + (cy - cover.baseH / 2) * z.scale;
+                this.flyStartHoldsThumb(screenX, screenY);
+                return true;
+            }
+
+            openStartHoldsViewer() {
+                const ctx = this._climbDetailContext;
+                const photo = ctx ? this.findStartHoldsPhoto(ctx.climbType, ctx.climbId) : null;
+                const src = resolvePhotoDisplayUrl(photo?.imageData);
+                const viewer = document.getElementById('climbStartHoldsViewer');
+                const img = document.getElementById('climbStartHoldsViewerImage');
+                if (!viewer || !img || !src) return;
+                img.src = src;
+                viewer.classList.remove('hidden');
+                viewer.setAttribute('aria-hidden', 'false');
+            }
+
+            closeStartHoldsViewer() {
+                const viewer = document.getElementById('climbStartHoldsViewer');
+                const img = document.getElementById('climbStartHoldsViewerImage');
+                viewer?.classList.add('hidden');
+                viewer?.setAttribute('aria-hidden', 'true');
+                if (img) img.removeAttribute('src');
+            }
+
+            async uploadStartHoldsPhoto(file) {
+                if (!file || !this.requireAdmin('Фото стартовых зацепок')) return;
+                const ctx = this._climbDetailContext;
+                if (!ctx || ctx.climbType !== 'boulder') return;
+                setGlobalUiBusy(true, 'Загружаем фото старта…');
+                try {
+                    const dataUrl = await imageFileToUploadDataUrl(file, 'climb');
+                    const existing = this.findStartHoldsPhoto(ctx.climbType, ctx.climbId);
+                    if (existing?.id && Number.isFinite(Number(existing.id))) {
+                        await apiFetch(`/api/photos/${existing.id}`, { method: 'DELETE' });
+                    }
+                    await apiFetch('/api/photos', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            climb_type: 'boulder',
+                            route_id: null,
+                            boulder_id: Number(ctx.climbId),
+                            image_url: dataUrl,
+                            photo_role: 'start_holds',
+                            description: 'Стартовые зацепки',
+                            file_name: file.name || 'start-holds.jpg',
+                            mime_type: 'image/jpeg'
+                        })
+                    });
+                    const photos = await fetchClimbPhotosFromApi(ctx.climbType, ctx.climbId);
+                    this.renderClimbStartHolds(ctx.climbType, photos);
+                    this.showToast('Фото стартовых зацепок сохранено');
+                } catch (err) {
+                    this.showToast(err.message || 'Не удалось сохранить фото старта', true);
+                } finally {
+                    setGlobalUiBusy(false);
+                }
+            }
+
+            async deleteStartHoldsPhoto() {
+                if (!this.requireAdmin('Удаление фото старта')) return;
+                const ctx = this._climbDetailContext;
+                const photo = ctx ? this.findStartHoldsPhoto(ctx.climbType, ctx.climbId) : null;
+                if (!photo) return;
+                setGlobalUiBusy(true, 'Удаляем фото старта…');
+                try {
+                    await apiFetch(`/api/photos/${photo.id}`, { method: 'DELETE' });
+                    const photos = await fetchClimbPhotosFromApi(ctx.climbType, ctx.climbId);
+                    this.renderClimbStartHolds(ctx.climbType, photos);
+                    this.closeStartHoldsViewer();
+                    this.showToast('Фото стартовых зацепок удалено');
+                } catch (err) {
+                    this.showToast(err.message || 'Не удалось удалить фото старта', true);
+                } finally {
+                    setGlobalUiBusy(false);
+                }
+            }
+
             async showClimbDetailDialog(climbType, climbId, opts = {}) {
+                this.clearStartHoldsFocus();
                 const idStr = String(climbId);
                 const openKey = `${climbType}:${idStr}`;
                 if (this._climbDetailOpenFlight === openKey) {
@@ -18196,6 +19245,7 @@
                     }
                 }
                 this.updateClimbDetailPhotoCounter();
+                this.renderClimbStartHolds(climbType, photos);
 
                 void this.refreshClimbDetailViewPanel(climbType, idStr).then(() => {
                     this.syncClimbDetailFooterActions();
@@ -20335,6 +21385,8 @@
                 const user = this.getCurrentUser();
                 this.renderProfileIdentity(user);
                 this.updateProfileAvatar(user, null);
+                this._profileActivityEnd = null;
+                this._profileActivitySelected = null;
 
                 try {
                     const [profile, ascents, leaderboard] = await Promise.all([
@@ -20349,6 +21401,8 @@
                     if (grid) {
                         grid.innerHTML = `<p style="color:var(--danger-color);">${this.escapeHtml(err.message)}</p>`;
                     }
+                    const rings = document.getElementById('profileStyleRings');
+                    if (rings) rings.innerHTML = '';
                 }
             }
 
@@ -20546,6 +21600,269 @@
                 `;
                 this.bindProfileSendsStatCardClicks(grid.querySelector('[data-profile-stat="sends"]'));
                 this.bindProfileRankingStatCardClick(grid);
+                this.renderProfileStyleRings(ascents);
+                this.renderProfileActivityChart(ascents);
+            }
+
+            profileStyleRingColor(style) {
+                if (style === 'onsight') return '#30d158';
+                if (style === 'flash') return '#ffd60a';
+                return '#ff453a';
+            }
+
+            countProfileAscentStyles(ascents, climbType) {
+                const counts = { onsight: 0, flash: 0, redpoint: 0, total: 0 };
+                for (const ascent of ascents || []) {
+                    if (this.normalizeAscentClimbType(ascent) !== climbType) continue;
+                    let style = String(ascent?.ascent_style || '').trim().toLowerCase();
+                    if (climbType === 'boulder' && style === 'onsight') style = '';
+                    if (!['onsight', 'flash', 'redpoint'].includes(style)) {
+                        if (climbType !== 'boulder') continue;
+                        style = this.resolveBoulderAscentStyle(ascent?.tries);
+                    }
+                    if (climbType === 'boulder' && style === 'onsight') continue;
+                    counts[style] += 1;
+                    counts.total += 1;
+                }
+                return counts;
+            }
+
+            buildProfileStyleRingSvg(rings) {
+                const cx = 66;
+                const cy = 66;
+                const circles = rings.map((ring) => {
+                    const circumference = 2 * Math.PI * ring.radius;
+                    const ratio = ring.total > 0 ? Math.max(0, Math.min(1, ring.count / ring.total)) : 0;
+                    const dash = ratio > 0 ? Math.max(ratio * circumference, 0.01) : 0;
+                    const progress = dash > 0
+                        ? `<circle class="profile-style-ring-progress" cx="${cx}" cy="${cy}" r="${ring.radius}" stroke="${ring.color}" stroke-dasharray="${dash.toFixed(2)} ${circumference.toFixed(2)}"></circle>`
+                        : '';
+                    return `<circle class="profile-style-ring-track" cx="${cx}" cy="${cy}" r="${ring.radius}" stroke="${ring.color}"></circle>${progress}`;
+                }).join('');
+                return `<svg class="profile-style-ring-svg" viewBox="0 0 132 132" aria-hidden="true">${circles}</svg>`;
+            }
+
+            buildProfileStyleRingCardHtml(title, counts, styles) {
+                const radii = styles.length === 3 ? [52, 38, 24] : [52, 38];
+                const rings = styles.map((style, index) => ({
+                    style,
+                    count: counts[style] || 0,
+                    total: counts.total,
+                    radius: radii[index],
+                    color: this.profileStyleRingColor(style)
+                }));
+                const legend = rings.map((ring) => `
+                    <div class="profile-style-ring-legend-item">
+                        <span><i style="background:${ring.color}"></i>${this.escapeHtml(this.ascentStyleLabel(ring.style))}</span>
+                        <strong>${ring.count}</strong>
+                    </div>
+                `).join('');
+                const summary = rings.map((ring) => `${this.ascentStyleLabel(ring.style)} ${ring.count}`).join(', ');
+                return `<article class="profile-style-ring-card" aria-label="${this.escapeHtml(title)}: ${this.escapeHtml(summary)}">
+                    <h3 class="profile-style-ring-title">${this.escapeHtml(title)}</h3>
+                    <div class="profile-style-ring-visual">
+                        ${this.buildProfileStyleRingSvg(rings)}
+                        <div class="profile-style-ring-center">
+                            <strong>${counts.total}</strong>
+                            <span>пролазов</span>
+                        </div>
+                    </div>
+                    <div class="profile-style-ring-legend">${legend}</div>
+                </article>`;
+            }
+
+            renderProfileStyleRings(ascents) {
+                const box = document.getElementById('profileStyleRings');
+                if (!box) return;
+                const routeCounts = this.countProfileAscentStyles(ascents, 'route');
+                const boulderCounts = this.countProfileAscentStyles(ascents, 'boulder');
+                box.innerHTML = `
+                    ${this.buildProfileStyleRingCardHtml('Трудность', routeCounts, ['redpoint', 'flash', 'onsight'])}
+                    ${this.buildProfileStyleRingCardHtml('Боулдеринг', boulderCounts, ['flash', 'redpoint'])}
+                `;
+            }
+
+            profileActivityDayKey(date) {
+                const y = date.getFullYear();
+                const m = String(date.getMonth() + 1).padStart(2, '0');
+                const d = String(date.getDate()).padStart(2, '0');
+                return `${y}-${m}-${d}`;
+            }
+
+            profileActivityStartOfDay(date) {
+                return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+            }
+
+            renderProfileActivityChart(ascents) {
+                if (ascents !== undefined) {
+                    this._profileActivityAscents = Array.isArray(ascents) ? ascents : [];
+                }
+                const box = document.getElementById('profileActivityChart');
+                if (!box) return;
+
+                const PERIOD_DAYS = 14;
+                const today = this.profileActivityStartOfDay(new Date());
+                const todayKey = this.profileActivityDayKey(today);
+                if (!this._profileActivityEnd || this._profileActivityEnd > today) {
+                    this._profileActivityEnd = today;
+                }
+                const end = this._profileActivityEnd;
+
+                const byDay = new Map();
+                for (const a of this._profileActivityAscents || []) {
+                    if (!a?.logged_at) continue;
+                    const when = new Date(a.logged_at);
+                    if (Number.isNaN(when.getTime())) continue;
+                    const key = this.profileActivityDayKey(when);
+                    if (!byDay.has(key)) byDay.set(key, []);
+                    byDay.get(key).push(a);
+                }
+
+                const days = [];
+                for (let i = PERIOD_DAYS - 1; i >= 0; i--) {
+                    const date = new Date(end.getFullYear(), end.getMonth(), end.getDate() - i);
+                    const key = this.profileActivityDayKey(date);
+                    const items = byDay.get(key) || [];
+                    const routes = items.filter((a) => this.normalizeAscentClimbType(a) === 'route').length;
+                    days.push({ date, key, items, routes, boulders: items.length - routes });
+                }
+
+                const keys = new Set(days.map((d) => d.key));
+                if (!this._profileActivitySelected || !keys.has(this._profileActivitySelected)) {
+                    const lastActive = [...days].reverse().find((d) => d.items.length);
+                    this._profileActivitySelected = (lastActive || days[days.length - 1]).key;
+                }
+
+                const maxCount = Math.max(0, ...days.map((d) => d.items.length));
+                const scaleMax = Math.max(4, Math.ceil(maxCount / 4) * 4);
+                const ticks = [4, 3, 2, 1, 0].map((k) => (scaleMax / 4) * k);
+                const totalSends = days.reduce((sum, d) => sum + d.items.length, 0);
+                const weekdayShort = (date) => date.toLocaleDateString('ru-RU', { weekday: 'short' }).replace('.', '');
+                const shortDate = (date) => date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }).replace('.', '');
+                const yearSuffix = end.getFullYear() === today.getFullYear() ? '' : ` ${end.getFullYear()}`;
+                const rangeLabel = `${shortDate(days[0].date)} – ${shortDate(end)}${yearSuffix}`;
+                const isCurrent = end.getTime() === today.getTime();
+                const chevron = (path) => `<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="${path}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
+                const barsHtml = days.map((d) => {
+                    const total = d.items.length;
+                    const routePct = (d.routes / scaleMax) * 100;
+                    const boulderPct = (d.boulders / scaleMax) * 100;
+                    const selected = d.key === this._profileActivitySelected;
+                    const label = `${d.date.toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' })}: ${total} ${this.ruPlural(total, 'пролаз', 'пролаза', 'пролазов')}`;
+                    return `<button type="button" class="profile-activity-col${selected ? ' is-selected' : ''}${d.key === todayKey ? ' is-today' : ''}" data-activity-day="${d.key}" aria-label="${this.escapeHtml(label)}" aria-pressed="${selected}">
+                        <span class="profile-activity-bar">
+                            ${total ? `<span class="profile-activity-count" style="bottom:${routePct + boulderPct}%">${total}</span>` : ''}
+                            <span class="profile-activity-stack" style="height:${routePct + boulderPct}%">
+                                ${d.boulders ? `<span class="profile-activity-seg profile-activity-seg--boulder" style="flex-grow:${d.boulders}"></span>` : ''}
+                                ${d.routes ? `<span class="profile-activity-seg profile-activity-seg--route" style="flex-grow:${d.routes}"></span>` : ''}
+                            </span>
+                        </span>
+                        <span class="profile-activity-day">${this.escapeHtml(weekdayShort(d.date))}</span>
+                        <span class="profile-activity-date">${d.date.getDate()}</span>
+                    </button>`;
+                }).join('');
+
+                const selectedDay = days.find((d) => d.key === this._profileActivitySelected);
+                box.innerHTML = `
+                    <div class="profile-activity-head">
+                        <div class="profile-activity-title">
+                            <strong>Активность</strong>
+                            <span>${this.escapeHtml(rangeLabel)} · ${totalSends} ${this.ruPlural(totalSends, 'пролаз', 'пролаза', 'пролазов')}</span>
+                        </div>
+                        <div class="profile-activity-nav">
+                            <button type="button" class="btn btn-ghost btn-small" data-activity-shift="-1" aria-label="Предыдущие ${PERIOD_DAYS} дней">${chevron('M7.5 2.5 4 6l3.5 3.5')}</button>
+                            <button type="button" class="btn btn-ghost btn-small" data-activity-today${isCurrent ? ' disabled' : ''} aria-label="К сегодняшнему дню">Сегодня</button>
+                            <button type="button" class="btn btn-ghost btn-small" data-activity-shift="1"${isCurrent ? ' disabled' : ''} aria-label="Следующие ${PERIOD_DAYS} дней">${chevron('M4.5 2.5 8 6l-3.5 3.5')}</button>
+                        </div>
+                    </div>
+                    <div class="profile-activity-chart">
+                        <div class="profile-activity-axis" aria-hidden="true">
+                            ${ticks.map((t) => `<span>${t}</span>`).join('')}
+                        </div>
+                        <div class="profile-activity-plot">
+                            <div class="profile-activity-grid" aria-hidden="true">${ticks.map(() => '<span></span>').join('')}</div>
+                            <div class="profile-activity-cols">${barsHtml}</div>
+                        </div>
+                    </div>
+                    <div class="profile-activity-legend" aria-hidden="true">
+                        <span class="profile-activity-legend-item profile-activity-legend-item--route">Трудность</span>
+                        <span class="profile-activity-legend-item profile-activity-legend-item--boulder">Боулдеринг</span>
+                    </div>
+                    ${this.buildProfileActivityDayHtml(selectedDay)}
+                `;
+
+                if (!box.dataset.activityBound) {
+                    box.dataset.activityBound = '1';
+                    box.addEventListener('click', (e) => {
+                        const dayBtn = e.target.closest('[data-activity-day]');
+                        if (dayBtn) {
+                            this._profileActivitySelected = dayBtn.getAttribute('data-activity-day');
+                            this.renderProfileActivityChart();
+                            return;
+                        }
+                        const shiftBtn = e.target.closest('[data-activity-shift]');
+                        if (shiftBtn && !shiftBtn.disabled) {
+                            const dir = Number(shiftBtn.getAttribute('data-activity-shift'));
+                            const cur = this._profileActivityEnd;
+                            this._profileActivityEnd = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate() + dir * PERIOD_DAYS);
+                            this._profileActivitySelected = null;
+                            this.renderProfileActivityChart();
+                            return;
+                        }
+                        if (e.target.closest('[data-activity-today]')) {
+                            this._profileActivityEnd = null;
+                            this._profileActivitySelected = null;
+                            this.renderProfileActivityChart();
+                            return;
+                        }
+                        const openBtn = e.target.closest('[data-open-climb-type]');
+                        if (openBtn) {
+                            const climbId = Number(openBtn.getAttribute('data-open-climb-id'));
+                            if (Number.isFinite(climbId)) {
+                                void this.openAscentFromProfile(openBtn.getAttribute('data-open-climb-type'), climbId);
+                            }
+                        }
+                    });
+                }
+            }
+
+            buildProfileActivityDayHtml(day) {
+                if (!day) return '';
+                const title = day.date.toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+                if (!day.items.length) {
+                    return `<div class="profile-activity-details">
+                        <div class="profile-activity-details-title">${this.escapeHtml(title)}</div>
+                        <p class="profile-activity-empty">В этот день пролазов нет</p>
+                    </div>`;
+                }
+                const sorted = [...day.items].sort((a, b) => new Date(a.logged_at) - new Date(b.logged_at));
+                const groupHtml = (climbType, label) => {
+                    const items = sorted.filter((a) => this.normalizeAscentClimbType(a) === climbType);
+                    if (!items.length) return '';
+                    return `<div class="profile-activity-group">
+                        <span class="ranking-discipline-tag ranking-discipline-tag--${climbType}">${label} · ${items.length}</span>
+                        ${items.map((a) => {
+                            const d = this.resolveAscentDisplay(a);
+                            const style = a.ascent_style || '';
+                            const deleted = !!a.climb_deleted || d.climbId == null;
+                            const attrs = deleted
+                                ? ' disabled aria-disabled="true"'
+                                : ` data-open-climb-type="${d.climbType}" data-open-climb-id="${d.climbId}"`;
+                            return `<button type="button" class="profile-activity-item"${attrs}>
+                                <span class="profile-activity-time">${this.escapeHtml(this.formatAscentWhen(a.logged_at, { timeOnly: true }))}</span>
+                                <span class="profile-activity-name">${this.escapeHtml(d.name)}</span>
+                                ${d.grade ? `<span class="profile-sends-preview-grade">${this.escapeHtml(d.grade)}</span>` : ''}
+                                ${style ? `<span class="profile-style-badge style-${style}">${this.escapeHtml(this.ascentStyleLabel(style))}</span>` : ''}
+                            </button>`;
+                        }).join('')}
+                    </div>`;
+                };
+                return `<div class="profile-activity-details">
+                    <div class="profile-activity-details-title">${this.escapeHtml(title)} · ${day.items.length} ${this.ruPlural(day.items.length, 'пролаз', 'пролаза', 'пролазов')}</div>
+                    ${groupHtml('route', 'Трудность')}
+                    ${groupHtml('boulder', 'Боулдеринг')}
+                </div>`;
             }
 
             isClimbInCatalog(climbType, climbId) {

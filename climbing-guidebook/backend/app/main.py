@@ -157,4 +157,8 @@ def frontend_fallback(path: str) -> FileResponse:
         raise HTTPException(status_code=404, detail="Not found") from exc
     if candidate.is_file():
         return FileResponse(candidate)
+    if candidate.is_dir():
+        directory_index = candidate / "index.html"
+        if directory_index.is_file():
+            return FileResponse(directory_index)
     return FileResponse(FRONTEND_INDEX, headers=FRONTEND_HEADERS)

@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
     <script>
         (function () {
             var blockPagePinch = function (e) {
@@ -429,6 +429,10 @@
                                 <span class="app-menu-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="8" cy="7" r="2.2" fill="currentColor"/><circle cx="15" cy="12" r="2.2" fill="currentColor"/><circle cx="10" cy="17" r="2.2" fill="currentColor"/></svg></span>
                                 <span>Фильтры</span>
                             </button>
+                            <button type="button" class="app-menu-item" data-app-menu="documents" role="menuitem">
+                                <span class="app-menu-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3.5h7.2L19 8.3V20a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 6 20V5A1.5 1.5 0 0 1 7.5 3.5z"/><path d="M14 3.5V8h5"/><path d="M9 12h6M9 16h6"/></svg></span>
+                                <span>Документы</span>
+                            </button>
                         </div>
                     </div>
                 </div>
@@ -746,6 +750,7 @@
                     <div class="map-pin-editor-menu hidden" id="mapPinEditorAddMenu" role="menu" aria-label="Добавить значок">
                         <button type="button" role="menuitem" data-map-add-kind="sector_route">Сектор трудности</button>
                         <button type="button" role="menuitem" data-map-add-kind="sector_boulder">Сектор боулдеринга</button>
+                        <button type="button" role="menuitem" data-map-add-kind="route">Трудность</button>
                         <button type="button" role="menuitem" data-map-add-kind="boulder">Боулдеринг</button>
                         <button type="button" role="menuitem" data-map-add-kind="area">Район</button>
                     </div>
@@ -773,6 +778,7 @@
                         <button type="button" class="btn btn-primary auth-btn-lg" id="profileRegisterBtn">Регистрация</button>
                         <button type="button" class="btn btn-secondary auth-btn-lg" id="profileLoginBtn">Вход</button>
                     </div>
+                    <p class="profile-legal-links"><a href="/legal/">Документы</a></p>
                 </div>
                 <div id="profileUserBlock" class="hidden">
                     <div class="profile-header">
@@ -788,7 +794,10 @@
                         <button type="button" class="btn btn-ghost btn-small" id="profileLogoutBtn"><i class="fas fa-sign-out-alt" aria-hidden="true"></i> Выйти</button>
                     </div>
                     <div class="profile-stats-grid" id="profileStatsGrid"></div>
+                    <section class="profile-style-rings" id="profileStyleRings" aria-label="Стили пролазов"></section>
+                    <section class="profile-activity" id="profileActivityChart" aria-label="Активность по дням"></section>
                     <button type="button" class="btn btn-ghost profile-change-password-btn" id="profileChangePasswordBtn"><i class="fas fa-key" aria-hidden="true"></i> Сменить пароль</button>
+                    <p class="profile-legal-links"><a href="/legal/">Документы</a> · <a href="/legal/delete-account.html">Удаление аккаунта</a></p>
                 </div>
         </div>
     </div>
@@ -958,17 +967,95 @@
             </div>
         </div>
 
+        <div class="tab-content" id="chats">
+            <div class="card chats-card">
+                <div class="chats-head">
+                    <h2 class="chats-title">Чаты</h2>
+                    <button type="button" class="chats-create-btn" id="chatsCreateBtn">+ Создать</button>
+                </div>
+                <div id="chatsGuestBlock" class="chats-guest hidden">
+                    <p>Войдите, чтобы писать личные сообщения и собирать чаты событий.</p>
+                    <button type="button" class="btn btn-primary" id="chatsLoginBtn">Войти</button>
+                </div>
+                <div id="chatsMainBlock" class="hidden">
+                    <label class="chats-search">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 16.5 20 20.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+                        <input type="search" id="chatsSearch" placeholder="Поиск чатов и аккаунтов" aria-label="Поиск чатов и аккаунтов" maxlength="80" autocomplete="off">
+                    </label>
+                    <div class="chats-tabs" role="tablist" aria-label="Тип чатов">
+                        <button type="button" class="chats-tab active" data-chats-kind="personal" role="tab" aria-selected="true">Личные</button>
+                        <button type="button" class="chats-tab" data-chats-kind="event" role="tab" aria-selected="false">События</button>
+                    </div>
+                    <div id="chatsList" class="chats-list"></div>
+                </div>
+                <div id="chatsThread" class="chats-thread hidden">
+                    <div class="chats-thread-head">
+                        <button type="button" class="btn btn-ghost btn-small" id="chatsThreadBack">Назад</button>
+                        <strong id="chatsThreadTitle"></strong>
+                        <button type="button" class="btn btn-ghost btn-small hidden" id="chatsAddMemberBtn">Добавить</button>
+                    </div>
+                    <div id="chatsMessages" class="chats-messages"></div>
+                    <div class="chats-composer-wrap">
+                        <div id="chatsEmojiPicker" class="chats-emoji-picker hidden" role="listbox" aria-label="Смайлики"></div>
+                        <div id="chatsAttachPreview" class="chats-attach-preview hidden"></div>
+                        <form id="chatsComposer" class="chats-composer">
+                            <button type="button" class="chats-attach-btn" id="chatsAttachBtn" aria-label="Прикрепить файл">
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path d="M8.6 12.7 15.4 5.9a3.05 3.05 0 0 1 4.3 4.3l-8.7 8.7a4.55 4.55 0 0 1-6.4-6.4l8.9-8.9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                                </svg>
+                            </button>
+                            <input type="file" id="chatsAttachInput" class="hidden" multiple accept="image/*,.heic,.heif,.arw,image/heic,image/heif,image/x-sony-arw,video/*,.mov,.m4v,.3gp,.mp4,.webm,.avi,.mkv">
+                            <div class="chats-input-wrap">
+                                <input type="text" id="chatsMessageInput" maxlength="2000" placeholder="Сообщение" autocomplete="off">
+                                <button type="button" class="chats-emoji-btn" id="chatsEmojiBtn" aria-label="Смайлики" aria-expanded="false" aria-controls="chatsEmojiPicker">
+                                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                                        <circle cx="12" cy="12" r="8.25" fill="none" stroke="currentColor" stroke-width="1.8"/>
+                                        <circle cx="9.1" cy="10.2" r="1.05" fill="currentColor"/>
+                                        <circle cx="14.9" cy="10.2" r="1.05" fill="currentColor"/>
+                                        <path d="M8.4 14.1c.9 1.35 2.15 2.05 3.6 2.05s2.7-.7 3.6-2.05" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                                    </svg>
+                                </button>
+                            </div>
+                            <button type="submit" class="btn btn-primary">Отправить</button>
+                        </form>
+                    </div>
+                </div>
+                <div id="chatsCreatePanel" class="chats-create hidden">
+                    <div class="chats-thread-head">
+                        <button type="button" class="btn btn-ghost btn-small" id="chatsCreateBack">Назад</button>
+                        <strong id="chatsCreateTitle">Новый чат</strong>
+                    </div>
+                    <div class="chats-create-kinds" id="chatsCreateKinds">
+                        <button type="button" class="btn btn-secondary" data-chats-create="personal">Личный чат</button>
+                        <button type="button" class="btn btn-secondary" data-chats-create="event">Чат события</button>
+                    </div>
+                    <div id="chatsCreatePersonal" class="hidden">
+                        <input type="search" id="chatsPeopleSearch" class="chats-plain-input" placeholder="Имя скалолаза" autocomplete="off">
+                        <div id="chatsPeopleList" class="chats-list"></div>
+                    </div>
+                    <form id="chatsEventForm" class="hidden">
+                        <input type="text" id="chatsEventTitle" class="chats-plain-input" maxlength="80" placeholder="Название события">
+                        <button type="submit" class="btn btn-primary">Создать чат</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+
         <nav class="app-bottom-nav" id="appBottomNav" aria-label="Основная навигация">
             <button type="button" class="app-bottom-nav-btn active" data-app-nav="catalog" aria-current="page">
-                <i class="fas fa-sitemap" aria-hidden="true"></i>
+                <svg class="app-bottom-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
                 <span>Каталог</span>
             </button>
             <button type="button" class="app-bottom-nav-btn" data-app-nav="map">
-                <i class="fas fa-map-marked-alt" aria-hidden="true"></i>
+                <svg class="app-bottom-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5s6-5.1 6-9.6a6 6 0 1 0-12 0c0 4.5 6 9.6 6 9.6Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="10.7" r="2.1" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
                 <span>Карта</span>
             </button>
+            <button type="button" class="app-bottom-nav-btn" data-app-nav="chats">
+                <svg class="app-bottom-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6.5A2.5 2.5 0 0 1 7.5 4h9A2.5 2.5 0 0 1 19 6.5v6A2.5 2.5 0 0 1 16.5 15H10l-4 3.2V15H7.5A2.5 2.5 0 0 1 5 12.5v-6Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+                <span>Чаты</span>
+            </button>
             <button type="button" class="app-bottom-nav-btn" data-app-nav="profile">
-                <i class="fas fa-user" aria-hidden="true"></i>
+                <svg class="app-bottom-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.1" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5.6 19.2c1.1-3.1 3.3-4.7 6.4-4.7s5.3 1.6 6.4 4.7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
                 <span>Профиль</span>
             </button>
         </nav>
@@ -1389,6 +1476,20 @@
                                 <div id="climbDetailPhotoMount" class="photo-preview-with-markup climb-detail-photo-mount climb-detail-photo-swipe" role="button" tabindex="-1" aria-label="Фото: свайп для переключения, нажатие для полного экрана">
                                     <img id="climbDetailImage" src="" alt="">
                                 </div>
+                                <div id="climbStartHolds" class="climb-start-holds hidden">
+                                    <button type="button" class="climb-start-holds-frame" id="climbStartHoldsOpen" aria-label="Стартовые зацепки">
+                                        <img id="climbStartHoldsImage" alt="">
+                                        <span class="climb-start-holds-label">Старт</span>
+                                        <span class="climb-start-holds-empty-label">Добавить фото старта</span>
+                                    </button>
+                                    <div class="climb-start-holds-admin admin-only hidden-by-role">
+                                        <label class="climb-start-holds-add">
+                                            <input type="file" id="climbStartHoldsFile" accept="image/*" hidden>
+                                            Заменить
+                                        </label>
+                                        <button type="button" id="climbStartHoldsDelete" aria-label="Удалить фото стартовых зацепок">Удалить</button>
+                                    </div>
+                                </div>
                                 <p id="climbDetailPhotoSwipeHint" class="climb-detail-photo-swipe-hint hidden">Свайп · полный экран</p>
                             </div>
                         </div>
@@ -1473,6 +1574,12 @@
         <p class="climb-photo-viewer-footer">Свайп между фото · щипок или +/- для zoom · двойной тап — сброс · нажмите, чтобы закрыть</p>
     </div>
 
+    <div class="climb-start-holds-viewer hidden" id="climbStartHoldsViewer" aria-hidden="true">
+        <button type="button" class="climb-start-holds-viewer-close" id="climbStartHoldsViewerClose" aria-label="Закрыть">×</button>
+        <img id="climbStartHoldsViewerImage" alt="Стартовые зацепки">
+        <div class="climb-start-holds-viewer-caption">Стартовые зацепки</div>
+    </div>
+
     <!-- Логирование пролаза (второй шаг после просмотра трассы) -->
     <div class="dialog-overlay hidden" id="climbLogDialog" style="z-index: 999;">
         <div class="dialog-content">
@@ -1537,7 +1644,7 @@
             <div class="dialog-header dialog-header--with-back">
                 <button type="button" class="overlay-screen-back btn btn-ghost btn-small" id="authLoginDialogCloseBtn" data-close-dialog="authLoginDialog" aria-label="Назад"><i class="fas fa-arrow-left" aria-hidden="true"></i> Назад</button>
                 <div class="dialog-header-text">
-                    <div class="dialog-title">Вход</div>
+                    <div class="dialog-title" id="authLoginTitle">Вход</div>
                 </div>
             </div>
             <div class="dialog-body">
@@ -1594,6 +1701,7 @@
                         <input type="password" class="form-input" id="authRegisterPassword2" name="new-password-repeat" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="128" enterkeyhint="go">
                     </div>
                     <label class="auth-remember"><input type="checkbox" id="authRegisterRemember" checked> <span>Запомнить меня на этом устройстве</span></label>
+                    <p class="auth-legal-note">Документы сервиса: <a href="/legal/privacy.html" target="_blank" rel="noopener">политика конфиденциальности</a>, <a href="/legal/consent-processing.html" target="_blank" rel="noopener">согласие на обработку данных</a>, <a href="/legal/consent-dissemination.html" target="_blank" rel="noopener">согласие на распространение данных</a>, <a href="/legal/offer.html" target="_blank" rel="noopener">соглашение</a>.</p>
                     <p class="auth-form-error hidden" id="authRegisterError" role="alert"></p>
                     <button type="submit" class="btn btn-primary auth-btn-lg auth-submit-btn" id="authRegisterSubmitBtn" data-idle-text="Зарегистрироваться" data-busy-text="Регистрация…">Зарегистрироваться</button>
                     <p class="auth-switch">Уже есть аккаунт? <button type="button" class="auth-link-btn" id="authRegisterToLoginBtn">Войти</button></p>
