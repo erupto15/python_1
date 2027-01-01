@@ -6384,6 +6384,10 @@
                 this.mapLayers = [];
                 this.mapMarkerIndex = new Map();
                 this.mapFilter = 'all';
+                this.mapGradeMin = null;
+                this.mapGradeMax = null;
+                this.mapBasemap = 'scheme';
+                this.mapSearchTab = 'all';
                 this.mapShowTrails = true;
                 this.mapShowPoi = true;
                 this.mapCatalogScope = null;
@@ -8176,13 +8180,15 @@
                     this.map.setView([55.7558, 37.6173], 5);
                 }
                 if (window.GuidebookMapTiles?.addBasemapLayer) {
-                    window.GuidebookMapTiles.addBasemapLayer(this.map);
+                    window.GuidebookMapTiles.addBasemapLayer(this.map, this.mapBasemap);
                 } else {
                     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
                         maxZoom: 19,
                         attribution: '&copy; OpenStreetMap contributors'
                     }).addTo(this.map);
                 }
+                this.attachMapScaleControl();
+                this.setupMapTopoUi();
 
                 this.map.on('zoomend', () => {
                     this.syncMapZoomClass();
@@ -8284,7 +8290,7 @@
                     toolbarBtn.disabled = state === 'loading';
                     toolbarBtn.setAttribute('aria-busy', state === 'loading' ? 'true' : 'false');
                 }
-                document.querySelectorAll('.map-locate-btn').forEach((btn) => {
+                document.querySelectorAll('.map-locate-btn, #mapTopoLocateBtn').forEach((btn) => {
                     btn.classList.toggle('is-loading', state === 'loading');
                     btn.classList.toggle('is-active', state === 'active');
                     btn.classList.toggle('is-error', state === 'error');
@@ -8680,6 +8686,70 @@
                 if (this.mapFilter === 'routes') return kind === 'route';
                 if (this.mapFilter === 'boulders') return kind === 'boulder';
                 return true;
+            }
+
+            mapGradeNumber(grade) {
+                const match = String(grade || '').trim().match(/^(\d+)/);
+                const n = match ? Number(match[1]) : NaN;
+                return Number.isFinite(n) ? n : null;
+            }
+
+            mapGradeFilterActive() {
+                return this.mapGradeMin != null || this.mapGradeMax != null;
+            }
+
+            mapGradePasses(grade) {
+                if (!this.mapGradeFilterActive()) return true;
+                const n = this.mapGradeNumber(grade);
+                if (n == null) return false;
+                if (this.mapGradeMin != null && n < this.mapGradeMin) return false;
+                if (this.mapGradeMax != null && n > this.mapGradeMax) return false;
+                return true;
+            }
+
+            mapClimbMatchesGenre(kind) {
+                if (this.mapFilter === 'routes') return kind === 'route';
+                if (this.mapFilter === 'boulders') return kind === 'boulder';
+                return kind === 'route' || kind === 'boulder';
+            }
+
+            mapSectorHasMatchingClimbs(sectorId) {
+                if (!this.mapGradeFilterActive() && this.mapFilter !== 'routes' && this.mapFilter !== 'boulders') return true;
+                const routes = this.mapFilter === 'boulders' ? [] : getRoutes().filter((r) => Number(r.sectorId) === Number(sectorId));
+                const boulders = this.mapFilter === 'routes' ? [] : getBoulders().filter((b) => Number(b.sectorId) === Number(sectorId));
+                if (!this.mapGradeFilterActive()) return routes.length + boulders.length > 0 || (this.mapFilter !== 'routes' && this.mapFilter !== 'boulders');
+                return [...routes, ...boulders].some((item) => this.mapGradePasses(item.grade));
+            }
+
+            mapAreaHasMatchingClimbs(areaId) {
+                if (!this.mapGradeFilterActive() && this.mapFilter !== 'routes' && this.mapFilter !== 'boulders') return true;
+                return getSectors()
+                    .filter((s) => Number(s.areaId) === Number(areaId))
+                    .some((s) => this.mapSectorHasMatchingClimbs(s.id));
+            }
+
+            mapEntryPassesFilters(entry) {
+                if (!entry) return false;
+                if (entry.kind === 'area') {
+                    if (this.mapFilter !== 'all' && !this.mapAreasOverviewActive()) return false;
+                    if (this.mapAreasOverviewActive() && this.mapFilter !== 'all') return false;
+                    return this.mapAreaHasMatchingClimbs(entry.id);
+                }
+                if (entry.kind === 'sector') {
+                    if (this.mapFilter === 'all' || this.mapFilter === 'sectors' || this.mapFilter === 'routes' || this.mapFilter === 'boulders') {
+                        return this.mapSectorHasMatchingClimbs(entry.id);
+                    }
+                    return false;
+                }
+                if (entry.kind === 'route') {
+                    if (this.mapFilter === 'sectors' || this.mapFilter === 'boulders') return false;
+                    return this.mapGradePasses(entry.grade);
+                }
+                if (entry.kind === 'boulder') {
+                    if (this.mapFilter === 'sectors' || this.mapFilter === 'routes') return false;
+                    return this.mapGradePasses(entry.grade);
+                }
+                return this.mapLayerVisible(entry.kind);
             }
 
             mapTierFill(tier) {
@@ -10116,7 +10186,8 @@
                 if (!this.map) return;
                 const points = [];
                 this.mapMarkerIndex.forEach((entry) => {
-                    if (entry?.kind !== 'area' || entry.lat == null || entry.lng == null) return;
+                    if (!entry || entry.lat == null || entry.lng == null) return;
+                    if (this.mapFilter === 'all' && !this.mapGradeFilterActive() && entry.kind !== 'area') return;
                     points.push({ lat: Number(entry.lat), lng: Number(entry.lng) });
                 });
                 if (points.length) this.applyMapFit(points, maxZoom);
@@ -10276,7 +10347,14 @@
                 });
                 const areasOverview = this.mapAreasOverviewActive();
                 return entries.filter((entry) => {
-                    if (areasOverview) return entry.kind === 'area';
+                    if (areasOverview) {
+                        if (this.mapFilter === 'all' && !this.mapGradeFilterActive()) return entry.kind === 'area';
+                        if (this.mapFilter === 'all') return entry.kind === 'area' || entry.kind === 'route' || entry.kind === 'boulder';
+                        if (this.mapFilter === 'sectors') return entry.kind === 'sector';
+                        if (this.mapFilter === 'routes') return entry.kind === 'sector' || entry.kind === 'route';
+                        if (this.mapFilter === 'boulders') return entry.kind === 'sector' || entry.kind === 'boulder';
+                        return entry.kind === 'area';
+                    }
                     if (!this.mapEntryInScope(entry)) return false;
                     if (this.appShellEmbeddedMapActive() && this.catalog?.view === 'problems') {
                         return entry.kind === 'sector'
@@ -10301,7 +10379,7 @@
             }
 
             addMapEntry(entry) {
-                if (!this.map || !this.mapLayerVisible(entry.kind)) return;
+                if (!this.map || !this.mapEntryPassesFilters(entry)) return;
                 const coord = this.validMapCoord(entry.lat, entry.lng);
                 if (!coord) return;
 
@@ -10390,7 +10468,12 @@
                         showCoverageOnHover: false,
                         maxClusterRadius: 52,
                         spiderfyOnMaxZoom: true,
-                        disableClusteringAtZoom: 16
+                        disableClusteringAtZoom: 16,
+                        iconCreateFunction: (cluster) => L.divIcon({
+                            html: `<div class="map-topo-cluster">${cluster.getChildCount()}</div>`,
+                            className: 'map-topo-cluster-wrap',
+                            iconSize: [40, 40]
+                        })
                     });
                     this.map.addLayer(this.mapClimbCluster);
                 }
@@ -10415,6 +10498,7 @@
                 this.renderMapFeatureLayers();
                 this.renderMapNearestChip();
                 this.syncMapDrillBackBtn();
+                this.syncMapTopoChrome();
                 if (this.catalogEmbeddedMapActive() && this.mapCatalogScope?.areaId) {
                     this.scheduleCatalogMapAutoFit();
                 }
@@ -11973,6 +12057,304 @@
                 this.mapFilter = ['all', 'sectors', 'routes', 'boulders'].includes(filter) ? filter : 'all';
                 this.syncMapFilterButtons();
                 this.updateMapMarkers();
+                this.syncMapTopoChrome();
+            }
+
+            attachMapScaleControl() {
+                if (!this.map || this._mapScaleAttached || typeof L.control?.scale !== 'function') return;
+                this._mapScaleAttached = true;
+                L.control.scale({ imperial: false, position: 'bottomleft' }).addTo(this.map);
+            }
+
+            mapTopoTabActive() {
+                return document.documentElement.classList.contains('app-shell-map-tab')
+                    && !!document.getElementById('map')?.classList.contains('active')
+                    && !this.catalogEmbeddedMapActive();
+            }
+
+            closeMapTopoSheets() {
+                ['mapTopoSearchSheet', 'mapTopoFiltersSheet', 'mapTopoLayersSheet', 'mapTopoListSheet', 'mapTopoAddSheet']
+                    .forEach((id) => document.getElementById(id)?.classList.add('hidden'));
+            }
+
+            openMapTopoSheet(id) {
+                this.closeMapTopoSheets();
+                document.getElementById(id)?.classList.remove('hidden');
+            }
+
+            mapTopoCountLabel(count) {
+                const n = Number(count) || 0;
+                const overview = this.mapAreasOverviewActive() && this.mapFilter === 'all' && !this.mapGradeFilterActive();
+                const mod10 = n % 10;
+                const mod100 = n % 100;
+                let word = overview ? 'районов' : 'объектов';
+                if (mod10 === 1 && mod100 !== 11) word = overview ? 'район' : 'объект';
+                else if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) word = overview ? 'района' : 'объекта';
+                return `${n} ${word}`;
+            }
+
+            syncMapTopoChrome() {
+                if (!document.getElementById('mapTopoUi')) return;
+                document.querySelectorAll('[data-map-topo-genre]').forEach((btn) => {
+                    btn.classList.toggle('active', (btn.getAttribute('data-map-topo-genre') || 'all') === this.mapFilter
+                        || (this.mapFilter === 'sectors' && btn.getAttribute('data-map-topo-genre') === 'all'));
+                });
+                const activeFilters = (this.mapFilter !== 'all' ? 1 : 0) + (this.mapGradeFilterActive() ? 1 : 0);
+                const badge = document.getElementById('mapTopoFilterBadge');
+                if (badge) {
+                    badge.textContent = String(activeFilters);
+                    badge.classList.toggle('hidden', activeFilters === 0);
+                }
+                const count = this.mapMarkerIndex?.size || 0;
+                const listBtn = document.getElementById('mapTopoListBtn');
+                if (listBtn) listBtn.textContent = this.mapTopoCountLabel(count);
+                document.querySelectorAll('[data-map-basemap]').forEach((btn) => {
+                    btn.classList.toggle('active', btn.getAttribute('data-map-basemap') === this.mapBasemap);
+                });
+                document.querySelectorAll('#mapTopoLayersSheet [data-map-layer]').forEach((btn) => {
+                    const layer = btn.getAttribute('data-map-layer');
+                    const on = layer === 'trails' ? this.mapShowTrails : this.mapShowPoi;
+                    btn.classList.toggle('active', !!on);
+                });
+                const locate = document.getElementById('mapTopoLocateBtn');
+                if (locate) locate.classList.toggle('is-active', this._mapLocateState === 'active');
+                const addBtn = document.getElementById('mapTopoAddBtn');
+                if (addBtn) addBtn.classList.toggle('hidden-by-role', !this.isAdmin());
+            }
+
+            setMapBasemap(style) {
+                this.mapBasemap = style === 'satellite' ? 'satellite' : 'scheme';
+                if (this.map && window.GuidebookMapTiles?.addBasemapLayer) {
+                    window.GuidebookMapTiles.addBasemapLayer(this.map, this.mapBasemap);
+                }
+                this.syncMapTopoChrome();
+            }
+
+            applyMapTopoGradeInputs(changed) {
+                const minEl = document.getElementById('mapTopoGradeMin');
+                const maxEl = document.getElementById('mapTopoGradeMax');
+                let min = Number(minEl?.value || 3);
+                let max = Number(maxEl?.value || 9);
+                if (min > max) {
+                    if (changed === 'min') min = max;
+                    else if (changed === 'max') max = min;
+                    else [min, max] = [max, min];
+                }
+                if (minEl) minEl.value = String(min);
+                if (maxEl) maxEl.value = String(max);
+                const value = document.getElementById('mapTopoGradeValue');
+                if (value) value.textContent = `${min} — ${max}`;
+                const fill = document.getElementById('mapTopoGradeFill');
+                if (fill) {
+                    const span = 6;
+                    fill.style.left = `${((min - 3) / span) * 100}%`;
+                    fill.style.width = `${((max - min) / span) * 100}%`;
+                }
+                const minOnTop = min > 6;
+                minEl?.style.setProperty('z-index', minOnTop ? '3' : '2');
+                maxEl?.style.setProperty('z-index', minOnTop ? '2' : '3');
+                return { min, max };
+            }
+
+            collectMapSearchItems(query) {
+                const q = String(query || '').trim().toLowerCase();
+                const tab = this.mapSearchTab || 'all';
+                const items = [];
+                const push = (kind, id, title, meta) => {
+                    if (q && !String(title || '').toLowerCase().includes(q) && !String(meta || '').toLowerCase().includes(q)) return;
+                    items.push({ kind, id, title, meta });
+                };
+                if (tab === 'all' || tab === 'places') {
+                    getAreas().forEach((area) => push('area', area.id, area.name, 'Район'));
+                    getSectors().forEach((sector) => {
+                        const area = getAreas().find((a) => Number(a.id) === Number(sector.areaId));
+                        push('sector', sector.id, sector.name, area?.name || 'Сектор');
+                    });
+                }
+                if (tab === 'all' || tab === 'routes') {
+                    if (!APP_BOULDER_ONLY) {
+                        getRoutes().forEach((route) => push('route', route.id, route.name, route.grade ? `Трасса · ${route.grade}` : 'Трасса'));
+                    }
+                    getBoulders().forEach((boulder) => push('boulder', boulder.id, boulder.name, boulder.grade ? `Боулдер · ${boulder.grade}` : 'Боулдер'));
+                }
+                return items.slice(0, 40);
+            }
+
+            renderMapTopoSearchResults() {
+                const box = document.getElementById('mapTopoSearchResults');
+                if (!box) return;
+                const query = document.getElementById('mapTopoSearchInput')?.value || '';
+                const items = this.collectMapSearchItems(query);
+                box.innerHTML = items.map((item) => (
+                    `<button type="button" class="map-topo-result" data-map-topo-go="${item.kind}:${item.id}">${this.escapeHtml(item.title)}<small>${this.escapeHtml(item.meta || '')}</small></button>`
+                )).join('') || '<div class="map-topo-result">Ничего не найдено</div>';
+            }
+
+            renderMapTopoList() {
+                const box = document.getElementById('mapTopoListResults');
+                const title = document.getElementById('mapTopoListTitle');
+                if (!box) return;
+                const entries = [...(this.mapMarkerIndex?.values() || [])];
+                if (title) title.textContent = this.mapTopoCountLabel(entries.length);
+                box.innerHTML = entries.map((entry) => (
+                    `<button type="button" class="map-topo-result" data-map-topo-go="${entry.kind}:${entry.id}">${this.escapeHtml(entry.title || 'Объект')}<small>${this.escapeHtml(entry.meta || '')}</small></button>`
+                )).join('') || '<div class="map-topo-result">На карте пока пусто</div>';
+            }
+
+            async goMapTopoResult(kind, id) {
+                this.closeMapTopoSheets();
+                const normalizedKind = this.normalizeMapKind(kind);
+                if (!this.mapLayerVisible(normalizedKind) && normalizedKind !== 'area' && normalizedKind !== 'sector') {
+                    this.setMapFilter('all');
+                }
+                this.setMapScopeForEntry(normalizedKind, id);
+                if (!document.getElementById('map')?.classList.contains('active')) {
+                    this.navigateAppShellTab('map');
+                }
+                await ensureMarkerClusterLoaded();
+                if (!this.map) this.initMap();
+                this.updateMapMarkers();
+                const entry = this.mapMarkerIndex.get(this.mapKey(normalizedKind, id));
+                if (!entry) {
+                    this.showToast('У объекта нет координат на карте', true);
+                    return;
+                }
+                if (normalizedKind === 'area' || normalizedKind === 'sector') {
+                    this.fitMapToCatalogScope(normalizedKind === 'area' ? 15 : 17);
+                } else if (this.map) {
+                    this.map.setView([entry.lat, entry.lng], Math.max(this.map.getZoom(), 17), { animate: true });
+                }
+                entry.marker?.openPopup?.();
+                this.syncMapTopoChrome();
+            }
+
+            showNearbyMapAreas() {
+                const render = () => {
+                    if (!this.userLocation) {
+                        this.showToast('Не удалось определить местоположение', true);
+                        return;
+                    }
+                    const ranked = getAreas()
+                        .map((area) => {
+                            const c = this.areaMapCoordinate(area.id);
+                            if (!c) return null;
+                            return { area, dist: this.distanceMeters(this.userLocation, c) };
+                        })
+                        .filter(Boolean)
+                        .sort((a, b) => a.dist - b.dist)
+                        .slice(0, 12);
+                    const box = document.getElementById('mapTopoSearchResults');
+                    if (!box) return;
+                    box.innerHTML = ranked.map(({ area, dist }) => {
+                        const km = dist >= 1000 ? `${(dist / 1000).toFixed(1)} км` : `${Math.round(dist)} м`;
+                        return `<button type="button" class="map-topo-result" data-map-topo-go="area:${area.id}">${this.escapeHtml(area.name)}<small>${km}</small></button>`;
+                    }).join('') || '<div class="map-topo-result">Рядом нет районов с координатами</div>';
+                };
+                if (this.userLocation) {
+                    render();
+                    return;
+                }
+                this.startUserLocationWatch();
+                this.showToast('Определяю местоположение…');
+                setTimeout(render, 1200);
+            }
+
+            setupMapTopoUi() {
+                if (this._mapTopoUiBound) {
+                    this.syncMapTopoChrome();
+                    return;
+                }
+                this._mapTopoUiBound = true;
+                document.getElementById('mapTopoSearchBtn')?.addEventListener('click', () => {
+                    this.openMapTopoSheet('mapTopoSearchSheet');
+                    this.renderMapTopoSearchResults();
+                    document.getElementById('mapTopoSearchInput')?.focus();
+                });
+                document.getElementById('mapTopoSearchBackBtn')?.addEventListener('click', () => this.closeMapTopoSheets());
+                document.getElementById('mapTopoSearchInput')?.addEventListener('input', () => this.renderMapTopoSearchResults());
+                document.getElementById('mapTopoNearBtn')?.addEventListener('click', () => this.showNearbyMapAreas());
+                document.querySelectorAll('[data-map-search-tab]').forEach((btn) => {
+                    btn.addEventListener('click', () => {
+                        this.mapSearchTab = btn.getAttribute('data-map-search-tab') || 'all';
+                        document.querySelectorAll('[data-map-search-tab]').forEach((el) => {
+                            el.classList.toggle('active', el === btn);
+                        });
+                        this.renderMapTopoSearchResults();
+                    });
+                });
+                document.getElementById('mapTopoFiltersBtn')?.addEventListener('click', () => {
+                    const minEl = document.getElementById('mapTopoGradeMin');
+                    const maxEl = document.getElementById('mapTopoGradeMax');
+                    if (minEl) minEl.value = String(this.mapGradeMin ?? 3);
+                    if (maxEl) maxEl.value = String(this.mapGradeMax ?? 9);
+                    this.applyMapTopoGradeInputs();
+                    this.openMapTopoSheet('mapTopoFiltersSheet');
+                });
+                document.getElementById('mapTopoGradeMin')?.addEventListener('input', () => this.applyMapTopoGradeInputs('min'));
+                document.getElementById('mapTopoGradeMax')?.addEventListener('input', () => this.applyMapTopoGradeInputs('max'));
+                document.getElementById('mapTopoFiltersApplyBtn')?.addEventListener('click', () => {
+                    const { min, max } = this.applyMapTopoGradeInputs();
+                    this.mapGradeMin = min <= 3 && max >= 9 ? null : min;
+                    this.mapGradeMax = min <= 3 && max >= 9 ? null : max;
+                    this.closeMapTopoSheets();
+                    this.updateMapMarkers();
+                });
+                document.getElementById('mapTopoFiltersResetBtn')?.addEventListener('click', () => {
+                    this.mapGradeMin = null;
+                    this.mapGradeMax = null;
+                    this.setMapFilter('all');
+                    const minEl = document.getElementById('mapTopoGradeMin');
+                    const maxEl = document.getElementById('mapTopoGradeMax');
+                    if (minEl) minEl.value = '3';
+                    if (maxEl) maxEl.value = '9';
+                    this.applyMapTopoGradeInputs();
+                });
+                document.querySelectorAll('[data-map-topo-genre]').forEach((btn) => {
+                    btn.addEventListener('click', () => {
+                        this.setMapFilter(btn.getAttribute('data-map-topo-genre') || 'all');
+                    });
+                });
+                document.getElementById('mapTopoLayersBtn')?.addEventListener('click', () => this.openMapTopoSheet('mapTopoLayersSheet'));
+                document.getElementById('mapTopoLocateBtn')?.addEventListener('click', () => this.handleMapLocateControl());
+                document.getElementById('mapTopoListBtn')?.addEventListener('click', () => {
+                    this.renderMapTopoList();
+                    this.openMapTopoSheet('mapTopoListSheet');
+                });
+                document.getElementById('mapTopoAddBtn')?.addEventListener('click', () => {
+                    if (!this.requireAdmin('Добавление на карту')) return;
+                    this.openMapTopoSheet('mapTopoAddSheet');
+                });
+                document.getElementById('mapTopoCompassBtn')?.addEventListener('click', () => {
+                    this.showToast('Карта ориентирована на север');
+                });
+                document.querySelectorAll('[data-map-basemap]').forEach((btn) => {
+                    btn.addEventListener('click', () => this.setMapBasemap(btn.getAttribute('data-map-basemap') || 'scheme'));
+                });
+                document.querySelectorAll('#mapTopoLayersSheet [data-map-layer]').forEach((btn) => {
+                    btn.addEventListener('click', () => this.toggleMapLayer(btn.getAttribute('data-map-layer') || ''));
+                });
+                document.querySelectorAll('[data-map-topo-add]').forEach((btn) => {
+                    btn.addEventListener('click', () => {
+                        const kind = btn.getAttribute('data-map-topo-add') || '';
+                        this.closeMapTopoSheets();
+                        if (kind === 'parking') {
+                            if (!this.mapEditMode) this.toggleMapEditMode(true);
+                            this.setMapDrawTool('parking');
+                            return;
+                        }
+                        this.selectMapPinAddKind(kind);
+                    });
+                });
+                document.getElementById('map')?.addEventListener('click', (e) => {
+                    const go = e.target.closest('[data-map-topo-go]');
+                    if (go) {
+                        const [kind, id] = String(go.getAttribute('data-map-topo-go') || '').split(':');
+                        void this.goMapTopoResult(kind, id);
+                        return;
+                    }
+                    if (e.target.classList?.contains('map-topo-sheet--panel')) this.closeMapTopoSheets();
+                });
+                this.syncMapTopoChrome();
             }
 
             setMapScopeForEntry(kind, id) {
@@ -12243,9 +12625,7 @@
                 }
                 if (typeof window.syncTelegramMiniAppUi === 'function') window.syncTelegramMiniAppUi();
                 this.syncMapDrillBackBtn();
-                if (this.map && this.map.getZoom() < 12) {
-                    this.fitMapCloserToArea(16);
-                }
+                this.syncMapTopoChrome();
             }
 
             async focusMapTarget(kind, id, { openPopup = true, setTarget = true } = {}) {
@@ -12985,6 +13365,7 @@
                 this.renderMapFeatureLayers();
                 this.updateMapNavigationLine();
                 this.updateMapStatus();
+                this.syncMapTopoChrome();
             }
 
             updateMapNavigationLine() {

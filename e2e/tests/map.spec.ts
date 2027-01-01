@@ -17,6 +17,9 @@ test.describe('map tab', () => {
     expect(await page.evaluate(() => (window as any).L?.version)).toBe('1.9.4');
     await expect(page.locator('#mapContainer')).toBeVisible();
     await expect(page.locator('html')).toHaveClass(/\bapp-shell-map-tab\b/);
+    await expect(page.locator('#mapTopoSearchBtn')).toBeVisible();
+    await expect(page.locator('#mapTopoListBtn')).toBeVisible();
+    await expect(page.locator('.map-topo-chip[data-map-topo-genre="routes"]').first()).toBeVisible();
     await expect(page.locator('.container > header')).toBeHidden();
     await expect(page.locator('#mapContainer .leaflet-marker-pane *:visible').first()).toBeVisible();
     await shot(page, testInfo, 'map-overview');
@@ -37,7 +40,7 @@ test.describe('map tab', () => {
     expect(keys).not.toContain(`sector:${seed.sectorBetaId}`);
     await shot(page, testInfo, 'map-area-drill');
 
-    const back = page.locator('#map > .map-overlay-back');
+    const back = page.locator('#map .map-overlay-back');
     await expect(back).toBeVisible();
     await back.click();
     await expect.poll(async () => (await mapState(page)).scope).toBeNull();
@@ -96,9 +99,27 @@ test.describe('map tab', () => {
   });
 
   test('back button on the overview returns to the catalog tab', async ({ page }) => {
-    await page.locator('#map > .map-overlay-back').click();
+    await page.locator('#map .map-overlay-back').click();
     await expect(page.locator('#catalog')).toHaveClass(/\bactive\b/);
     await expect(page.locator('#appBottomNav [data-app-nav="catalog"]')).toHaveAttribute('aria-current', 'page');
+  });
+
+  test('topo chrome opens search, filters and the places list', async ({ page, seed }) => {
+    await page.locator('#mapTopoSearchBtn').click();
+    await expect(page.locator('#mapTopoSearchSheet')).toBeVisible();
+    await page.locator('#mapTopoSearchInput').fill(SEED.areaAlpha.name);
+    await expect(page.locator('#mapTopoSearchResults .map-topo-result').first()).toBeVisible();
+    await page.locator('#mapTopoSearchBackBtn').click();
+    await expect(page.locator('#mapTopoSearchSheet')).toBeHidden();
+
+    await page.locator('#mapTopoFiltersBtn').click();
+    await expect(page.locator('#mapTopoFiltersSheet')).toBeVisible();
+    await page.locator('#mapTopoFiltersApplyBtn').click();
+    await expect(page.locator('#mapTopoFiltersSheet')).toBeHidden();
+
+    await page.locator('#mapTopoListBtn').click();
+    await expect(page.locator('#mapTopoListSheet')).toBeVisible();
+    await expect(page.locator('#mapTopoListResults .map-topo-result').first()).toBeVisible();
   });
 
   test('map filter "sectors" hides climb markers inside an area', async ({ page, seed }) => {

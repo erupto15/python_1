@@ -10,7 +10,9 @@ test('new users see the Russian welcome screen before the catalog', async ({ pag
 
   const welcome = page.locator('#welcomeGate');
   await expect(welcome).toBeVisible();
-  await expect(page.locator('#welcomeGateTitle')).toHaveText('6А9А');
+  await expect(page.locator('#welcomeGate')).toHaveAttribute('aria-label', '6А9А');
+  await expect(page.locator('.welcome-gate-logo')).toBeVisible();
+  await expect(page.locator('#welcomeGateTitle')).toHaveCount(0);
   await expect(page.locator('.welcome-gate-slide.is-active')).toHaveText('Находите трассы и болдеры рядом с собой');
   await expect(page.locator('#welcomeRegisterBtn')).toHaveText('Регистрация');
   await expect(page.locator('#welcomeLoginBtn')).toHaveText('Войти');

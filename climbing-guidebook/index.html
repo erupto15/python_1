@@ -379,7 +379,7 @@
         <p class="tg-boot-status" hidden></p>
     </div>
 
-    <div id="welcomeGate" class="welcome-gate hidden" role="dialog" aria-modal="true" aria-labelledby="welcomeGateTitle">
+    <div id="welcomeGate" class="welcome-gate hidden" role="dialog" aria-modal="true" aria-label="6А9А">
         <div class="welcome-gate-bg" aria-hidden="true"></div>
         <div class="welcome-gate-inner">
             <div class="welcome-gate-brand">
@@ -387,7 +387,6 @@
                     <span class="tg-boot-tri tg-boot-tri--light">6А</span>
                     <span class="tg-boot-tri tg-boot-tri--dark"><span>9А</span></span>
                 </div>
-                <h1 id="welcomeGateTitle">6А9А</h1>
             </div>
             <div class="welcome-gate-copy">
                 <p class="welcome-gate-slide is-active">Находите трассы и болдеры рядом с собой</p>
@@ -674,7 +673,107 @@
 
         <!-- Контент вкладки "Карта" -->
         <div class="tab-content" id="map">
-            <button type="button" class="map-overlay-back" data-guide-back="catalog-tab" aria-label="Назад в каталог">Назад</button>
+            <div class="map-topo-ui" id="mapTopoUi">
+                <div class="map-topo-top">
+                    <button type="button" class="map-overlay-back" data-guide-back="catalog-tab" aria-label="Назад в каталог">Назад</button>
+                    <button type="button" class="map-topo-search" id="mapTopoSearchBtn">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
+                        <span>Поиск трасс, секторов, районов</span>
+                    </button>
+                    <button type="button" class="map-topo-icon-btn" id="mapTopoFiltersBtn" aria-label="Фильтры">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5h18v2H3V5zm4 6h10v2H7v-2zm3 6h4v2h-4v-2z"/></svg>
+                        <span class="map-topo-badge hidden" id="mapTopoFilterBadge">1</span>
+                    </button>
+                </div>
+                <div class="map-topo-chips" role="tablist" aria-label="Тип лазания">
+                    <button type="button" class="map-topo-chip active" data-map-topo-genre="all">Все</button>
+                    <button type="button" class="map-topo-chip" data-map-topo-genre="routes">Трудность</button>
+                    <button type="button" class="map-topo-chip" data-map-topo-genre="boulders">Боулдеринг</button>
+                </div>
+                <button type="button" class="map-topo-compass" id="mapTopoCompassBtn" aria-label="Север" title="Север">
+                    <span>N</span>
+                </button>
+                <div class="map-topo-dock">
+                    <button type="button" class="map-topo-round" id="mapTopoLayersBtn" aria-label="Слои">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2 2 7l10 5 10-5-10-5zm0 9L2 6v2l10 5 10-5V6l-10 5zm0 4L2 10v2l10 5 10-5v-2l-10 5z"/></svg>
+                    </button>
+                    <button type="button" class="map-topo-round" id="mapTopoLocateBtn" aria-label="Моё место">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm8.94 3A8.994 8.994 0 0 0 13 3.06V1h-2v2.06A8.994 8.994 0 0 0 3.06 11H1v2h2.06A8.994 8.994 0 0 0 11 20.94V23h2v-2.06A8.994 8.994 0 0 0 20.94 13H23v-2h-2.06zM12 19a7 7 0 1 1 0-14 7 7 0 0 1 0 14z"/></svg>
+                    </button>
+                    <button type="button" class="map-topo-list-pill" id="mapTopoListBtn">0 районов</button>
+                    <button type="button" class="map-topo-round map-topo-add admin-only hidden-by-role" id="mapTopoAddBtn" aria-label="Добавить">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>
+                    </button>
+                </div>
+            </div>
+            <div class="map-topo-sheet hidden" id="mapTopoSearchSheet" role="dialog" aria-label="Поиск на карте">
+                <div class="map-topo-sheet-head">
+                    <button type="button" class="map-topo-icon-btn" id="mapTopoSearchBackBtn" aria-label="Закрыть поиск">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M15.4 7.4 14 6l-6 6 6 6 1.4-1.4L10.8 12z"/></svg>
+                    </button>
+                    <input type="search" id="mapTopoSearchInput" class="map-topo-search-input" placeholder="Поиск трасс, секторов, районов" autocomplete="off" enterkeyhint="search">
+                </div>
+                <button type="button" class="map-topo-near" id="mapTopoNearBtn">
+                    <strong>Текущее место</strong>
+                    <span>Найти районы рядом с вами</span>
+                </button>
+                <div class="map-topo-search-tabs" role="tablist">
+                    <button type="button" class="map-topo-chip active" data-map-search-tab="all">Все</button>
+                    <button type="button" class="map-topo-chip" data-map-search-tab="routes">Трассы</button>
+                    <button type="button" class="map-topo-chip" data-map-search-tab="places">Места</button>
+                </div>
+                <div class="map-topo-results" id="mapTopoSearchResults"></div>
+            </div>
+            <div class="map-topo-sheet map-topo-sheet--panel hidden" id="mapTopoFiltersSheet" role="dialog" aria-label="Фильтры карты">
+                <div class="map-topo-panel">
+                    <div class="map-topo-panel-head">
+                        <strong>Фильтры</strong>
+                        <button type="button" class="map-topo-text-btn" id="mapTopoFiltersResetBtn">Сбросить</button>
+                    </div>
+                    <div class="map-topo-panel-label">Тип</div>
+                    <div class="map-topo-chips map-topo-chips--panel">
+                        <button type="button" class="map-topo-chip active" data-map-topo-genre="all">Все</button>
+                        <button type="button" class="map-topo-chip" data-map-topo-genre="routes">Трудность</button>
+                        <button type="button" class="map-topo-chip" data-map-topo-genre="boulders">Боулдеринг</button>
+                    </div>
+                    <div class="map-topo-panel-label">Категория</div>
+                    <div class="map-topo-grade-slider" id="mapTopoGradeSlider">
+                        <div class="map-topo-grade-track" aria-hidden="true">
+                            <div class="map-topo-grade-fill" id="mapTopoGradeFill"></div>
+                        </div>
+                        <input type="range" id="mapTopoGradeMin" min="3" max="9" value="3" aria-label="Категория от">
+                        <input type="range" id="mapTopoGradeMax" min="3" max="9" value="9" aria-label="Категория до">
+                    </div>
+                    <div class="map-topo-grade-value" id="mapTopoGradeValue">3 — 9</div>
+                    <button type="button" class="map-topo-apply" id="mapTopoFiltersApplyBtn">Показать</button>
+                </div>
+            </div>
+            <div class="map-topo-sheet map-topo-sheet--panel hidden" id="mapTopoLayersSheet" role="dialog" aria-label="Слои карты">
+                <div class="map-topo-panel">
+                    <div class="map-topo-panel-head"><strong>Слои</strong></div>
+                    <button type="button" class="map-topo-layer-opt active" data-map-basemap="scheme">Схема</button>
+                    <button type="button" class="map-topo-layer-opt" data-map-basemap="satellite">Спутник</button>
+                    <button type="button" class="map-topo-layer-opt active" data-map-layer="trails">Тропы</button>
+                    <button type="button" class="map-topo-layer-opt active" data-map-layer="poi">Парковки и кемпинги</button>
+                </div>
+            </div>
+            <div class="map-topo-sheet map-topo-sheet--panel hidden" id="mapTopoListSheet" role="dialog" aria-label="Объекты на карте">
+                <div class="map-topo-panel">
+                    <div class="map-topo-panel-head"><strong id="mapTopoListTitle">На карте</strong></div>
+                    <div class="map-topo-results" id="mapTopoListResults"></div>
+                </div>
+            </div>
+            <div class="map-topo-sheet map-topo-sheet--panel hidden" id="mapTopoAddSheet" role="dialog" aria-label="Добавить на карту">
+                <div class="map-topo-panel">
+                    <div class="map-topo-panel-head"><strong>Добавить</strong></div>
+                    <button type="button" class="map-topo-layer-opt" data-map-topo-add="area">Район</button>
+                    <button type="button" class="map-topo-layer-opt" data-map-topo-add="sector_route">Сектор трудности</button>
+                    <button type="button" class="map-topo-layer-opt" data-map-topo-add="sector_boulder">Сектор боулдеринга</button>
+                    <button type="button" class="map-topo-layer-opt" data-map-topo-add="route">Трасса</button>
+                    <button type="button" class="map-topo-layer-opt" data-map-topo-add="boulder">Боулдер</button>
+                    <button type="button" class="map-topo-layer-opt" data-map-topo-add="parking">Парковка</button>
+                </div>
+            </div>
             <div class="card">
                 <div class="card-header card-header--with-back">
                     <button type="button" class="overlay-screen-back btn btn-ghost btn-small" data-guide-back="catalog-tab" aria-label="Назад в каталог"><i class="fas fa-arrow-left" aria-hidden="true"></i> Каталог</button>

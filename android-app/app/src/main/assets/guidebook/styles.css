@@ -6548,6 +6548,7 @@
         }
 
         html.app-shell:not(.catalog-map-shell):not(.app-shell-map-tab) .map-drill-back-btn,
+        html.app-shell.app-shell-map-tab .map-drill-back-btn,
         html.app-shell .map-admin-add-bar {
             display: none !important;
         }
@@ -11164,7 +11165,7 @@
             margin: 0;
         }
 
-        #map > .map-overlay-back {
+        #map .map-overlay-back {
             display: none;
         }
 
@@ -11187,30 +11188,32 @@
             display: none !important;
         }
 
-        html.app-shell.app-shell-map-tab #map > .map-overlay-back {
+        html.app-shell.app-shell-map-tab #map .map-overlay-back {
             display: inline-flex !important;
-            position: fixed;
-            top: calc(12px + env(safe-area-inset-top, 0px));
-            left: calc(12px + env(safe-area-inset-left, 0px));
-            z-index: 890;
+            position: relative;
+            top: auto;
+            left: auto;
+            z-index: 1;
+            flex: 0 0 auto;
             height: 44px;
             margin: 0;
-            padding: 0 14px 0 10px;
+            padding: 0 12px 0 8px;
             border: 1px solid rgba(255, 255, 255, 0.16);
-            border-radius: 18px;
+            border-radius: 22px;
             background: rgba(22, 22, 26, 0.82);
             color: #fff;
             box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
             backdrop-filter: blur(10px);
             -webkit-backdrop-filter: blur(10px);
             align-items: center;
-            font-size: 16px;
+            font-size: 15px;
             font-weight: 650;
             line-height: 1;
             gap: 2px;
+            white-space: nowrap;
         }
 
-        html.app-shell.app-shell-map-tab #map > .map-overlay-back::before {
+        html.app-shell.app-shell-map-tab #map .map-overlay-back::before {
             content: '';
             display: block;
             width: 11px;
@@ -11235,7 +11238,7 @@
             position: fixed;
             left: max(10px, env(safe-area-inset-left, 0px));
             right: max(10px, env(safe-area-inset-right, 0px));
-            bottom: calc(70px + env(safe-area-inset-bottom, 0px));
+            bottom: calc(132px + env(safe-area-inset-bottom, 0px));
             z-index: 850;
             max-height: min(30dvh, 220px);
             overflow-y: auto;
@@ -12770,8 +12773,9 @@
                 right: calc(var(--app-frame-x) + 12px);
             }
 
-            html.app-shell.app-shell-map-tab #map > .map-overlay-back {
+            html.app-shell.app-shell-map-tab .map-topo-top {
                 left: calc(var(--app-frame-x) + 12px);
+                right: calc(var(--app-frame-x) + 12px);
             }
 
             html.app-shell.app-shell-map-tab #mapGuideStrip:not(.hidden) {
@@ -12846,15 +12850,6 @@
             filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.35));
         }
 
-        .welcome-gate-brand h1 {
-            margin: 18px 0 0;
-            font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif;
-            font-size: 42px;
-            font-weight: 700;
-            letter-spacing: 0.08em;
-            text-shadow: 0 2px 16px rgba(0, 0, 0, 0.45);
-        }
-
         .welcome-gate-copy {
             margin-top: auto;
             padding: 0 8px 18px;
@@ -12915,4 +12910,438 @@
         .welcome-gate-btn--secondary {
             background: rgba(255, 255, 255, 0.92);
             color: #1a1a1a;
+        }
+
+        .map-topo-ui,
+        .map-topo-sheet {
+            display: none;
+        }
+
+        html.app-shell.app-shell-map-tab .map-topo-ui {
+            display: block;
+            position: fixed;
+            inset: 0 0 calc(58px + env(safe-area-inset-bottom, 0px)) 0;
+            z-index: 880;
+            pointer-events: none;
+        }
+
+        html.app-shell.app-shell-map-tab:has(#mapContainer.map-edit-mode) .map-topo-search,
+        html.app-shell.app-shell-map-tab:has(#mapContainer.map-edit-mode) .map-topo-icon-btn,
+        html.app-shell.app-shell-map-tab:has(#mapContainer.map-edit-mode) .map-topo-chips,
+        html.app-shell.app-shell-map-tab:has(#mapContainer.map-edit-mode) .map-topo-compass,
+        html.app-shell.app-shell-map-tab:has(#mapContainer.map-edit-mode) .map-topo-dock {
+            display: none;
+        }
+
+        .map-topo-top {
+            position: absolute;
+            top: calc(12px + env(safe-area-inset-top, 0px));
+            left: calc(12px + env(safe-area-inset-left, 0px));
+            right: calc(12px + env(safe-area-inset-right, 0px));
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            pointer-events: auto;
+        }
+
+        .map-topo-search,
+        .map-topo-icon-btn,
+        .map-topo-round,
+        .map-topo-list-pill,
+        .map-topo-chip,
+        .map-topo-compass {
+            border: 0;
+            color: #1a1a1a;
+            background: rgba(255, 255, 255, 0.94);
+            box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+        }
+
+        .map-topo-search {
+            flex: 1 1 auto;
+            min-width: 0;
+            height: 44px;
+            border-radius: 22px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 0 12px;
+            font-size: 14px;
+            font-weight: 600;
+            text-align: left;
+        }
+
+        .map-topo-search span {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            color: #5c5c62;
+            font-weight: 550;
+        }
+
+        .map-topo-search svg,
+        .map-topo-icon-btn svg,
+        .map-topo-round svg {
+            width: 20px;
+            height: 20px;
+            flex: 0 0 auto;
+        }
+
+        .map-topo-icon-btn,
+        .map-topo-round {
+            width: 44px;
+            height: 44px;
+            border-radius: 50%;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            position: relative;
+            flex: 0 0 auto;
+        }
+
+        .map-topo-badge {
+            position: absolute;
+            top: -2px;
+            right: -2px;
+            min-width: 18px;
+            height: 18px;
+            padding: 0 5px;
+            border-radius: 9px;
+            background: #e23b2f;
+            color: #fff;
+            font-size: 11px;
+            font-weight: 700;
+            line-height: 18px;
+        }
+
+        .map-topo-chips {
+            position: absolute;
+            top: calc(64px + env(safe-area-inset-top, 0px));
+            left: calc(12px + env(safe-area-inset-left, 0px));
+            right: calc(12px + env(safe-area-inset-right, 0px));
+            display: flex;
+            gap: 8px;
+            overflow-x: auto;
+            pointer-events: auto;
+        }
+
+        .map-topo-chip {
+            height: 34px;
+            padding: 0 14px;
+            border-radius: 17px;
+            font-size: 14px;
+            font-weight: 650;
+            white-space: nowrap;
+        }
+
+        .map-topo-chip.active {
+            background: #1c1c1e;
+            color: #fff;
+        }
+
+        .map-topo-compass {
+            position: absolute;
+            top: calc(110px + env(safe-area-inset-top, 0px));
+            right: calc(12px + env(safe-area-inset-right, 0px));
+            width: 36px;
+            height: 36px;
+            border-radius: 50%;
+            pointer-events: auto;
+            font-size: 12px;
+            font-weight: 800;
+        }
+
+        .map-topo-dock {
+            position: absolute;
+            left: calc(12px + env(safe-area-inset-left, 0px));
+            right: calc(12px + env(safe-area-inset-right, 0px));
+            bottom: 12px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            pointer-events: auto;
+        }
+
+        .map-topo-list-pill {
+            flex: 1 1 auto;
+            height: 44px;
+            border-radius: 22px;
+            background: #1c1c1e;
+            color: #fff;
+            font-size: 15px;
+            font-weight: 700;
+        }
+
+        .map-topo-add {
+            background: #1c1c1e;
+            color: #fff;
+        }
+
+        .map-topo-locate-btn.is-active,
+        #mapTopoLocateBtn.is-active {
+            color: #2563eb;
+        }
+
+        html.app-shell.app-shell-map-tab .map-topo-sheet:not(.hidden) {
+            display: flex;
+            position: fixed;
+            inset: 0 0 calc(58px + env(safe-area-inset-bottom, 0px)) 0;
+            z-index: 910;
+            background: #111114;
+            color: #fff;
+            flex-direction: column;
+            padding: calc(10px + env(safe-area-inset-top, 0px)) 12px 12px;
+        }
+
+        html.app-shell.app-shell-map-tab .map-topo-sheet--panel:not(.hidden) {
+            background: rgba(0, 0, 0, 0.42);
+            justify-content: flex-end;
+            padding: 0;
+        }
+
+        .map-topo-panel {
+            background: #1c1c1e;
+            color: #fff;
+            border-radius: 20px 20px 0 0;
+            padding: 16px 16px calc(18px + env(safe-area-inset-bottom, 0px));
+            max-height: min(72dvh, 560px);
+            overflow: auto;
+        }
+
+        .map-topo-sheet-head,
+        .map-topo-panel-head {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 12px;
+        }
+
+        .map-topo-panel-head {
+            justify-content: space-between;
+        }
+
+        .map-topo-search-input {
+            flex: 1 1 auto;
+            height: 44px;
+            border: 0;
+            border-radius: 22px;
+            padding: 0 14px;
+            font-size: 16px;
+            background: #2a2a2e;
+            color: #fff;
+        }
+
+        .map-topo-near {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 2px;
+            width: 100%;
+            margin: 4px 0 12px;
+            padding: 12px 14px;
+            border: 0;
+            border-radius: 16px;
+            background: #2a2a2e;
+            color: #fff;
+            text-align: left;
+        }
+
+        .map-topo-near span {
+            color: #b0b0b6;
+            font-size: 13px;
+        }
+
+        .map-topo-search-tabs,
+        .map-topo-chips--panel {
+            position: static;
+            display: flex;
+            gap: 8px;
+            margin-bottom: 12px;
+            overflow-x: auto;
+        }
+
+        .map-topo-results {
+            overflow: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .map-topo-result {
+            width: 100%;
+            border: 0;
+            border-radius: 14px;
+            background: #2a2a2e;
+            color: #fff;
+            text-align: left;
+            padding: 12px 14px;
+        }
+
+        .map-topo-result small {
+            display: block;
+            color: #b0b0b6;
+            margin-top: 2px;
+        }
+
+        .map-topo-panel-label {
+            margin: 8px 0;
+            color: #b0b0b6;
+            font-size: 13px;
+            font-weight: 650;
+        }
+
+        .map-topo-grade-slider {
+            position: relative;
+            height: 36px;
+            margin: 4px 2px 0;
+        }
+
+        .map-topo-grade-track {
+            position: absolute;
+            left: 0;
+            right: 0;
+            top: 50%;
+            height: 4px;
+            margin-top: -2px;
+            border-radius: 999px;
+            background: rgba(255, 255, 255, 0.18);
+        }
+
+        .map-topo-grade-fill {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            left: 0;
+            width: 100%;
+            border-radius: inherit;
+            background: #8eb6ff;
+        }
+
+        .map-topo-grade-slider input[type="range"] {
+            position: absolute;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 36px;
+            margin: 0;
+            background: none;
+            pointer-events: none;
+            -webkit-appearance: none;
+            appearance: none;
+        }
+
+        .map-topo-grade-slider input[type="range"]::-webkit-slider-runnable-track {
+            height: 4px;
+            background: transparent;
+        }
+
+        .map-topo-grade-slider input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 22px;
+            height: 22px;
+            margin-top: -9px;
+            border: 0;
+            border-radius: 50%;
+            background: #8eb6ff;
+            box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+            pointer-events: auto;
+        }
+
+        .map-topo-grade-slider input[type="range"]::-moz-range-track {
+            height: 4px;
+            background: transparent;
+        }
+
+        .map-topo-grade-slider input[type="range"]::-moz-range-thumb {
+            width: 22px;
+            height: 22px;
+            border: 0;
+            border-radius: 50%;
+            background: #8eb6ff;
+            box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+            pointer-events: auto;
+        }
+
+        .map-topo-grade-value {
+            margin: 8px 0 14px;
+            font-weight: 700;
+        }
+
+        .map-topo-apply,
+        .map-topo-layer-opt,
+        .map-topo-text-btn {
+            border: 0;
+            background: transparent;
+            color: #fff;
+        }
+
+        .map-topo-apply {
+            width: 100%;
+            height: 46px;
+            border-radius: 23px;
+            background: #f5c518;
+            color: #1a1a1a;
+            font-size: 16px;
+            font-weight: 750;
+        }
+
+        .map-topo-layer-opt {
+            display: block;
+            width: 100%;
+            text-align: left;
+            padding: 13px 4px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+            font-size: 16px;
+        }
+
+        .map-topo-layer-opt.active {
+            color: #f5c518;
+            font-weight: 700;
+        }
+
+        html.app-shell.app-shell-map-tab #mapContainer .leaflet-control-zoom,
+        html.app-shell.app-shell-map-tab #mapContainer .map-fs-btn,
+        html.app-shell.app-shell-map-tab #mapContainer .map-locate-btn {
+            display: none !important;
+        }
+
+        html.app-shell.app-shell-map-tab #mapContainer .leaflet-bottom.leaflet-left {
+            bottom: 64px;
+        }
+
+        html.app-shell.app-shell-map-tab #map .marker-cluster-small,
+        html.app-shell.app-shell-map-tab #map .marker-cluster-medium,
+        html.app-shell.app-shell-map-tab #map .marker-cluster-large,
+        .map-topo-cluster-wrap {
+            background: transparent;
+        }
+
+        html.app-shell.app-shell-map-tab #map .marker-cluster-small div,
+        html.app-shell.app-shell-map-tab #map .marker-cluster-medium div,
+        html.app-shell.app-shell-map-tab #map .marker-cluster-large div,
+        .map-topo-cluster {
+            background: #fff;
+            color: #1a1a1a;
+            border-radius: 50%;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+            font-weight: 800;
+        }
+
+        .map-topo-cluster {
+            width: 40px;
+            height: 40px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        html.app-shell.app-shell-map-tab .map-topo-top {
+            left: calc(var(--app-frame-x) + 12px);
+            right: calc(var(--app-frame-x) + 12px);
+        }
+
+        html.app-shell.app-shell-map-tab .map-topo-chips,
+        html.app-shell.app-shell-map-tab .map-topo-dock {
+            left: calc(var(--app-frame-x) + 12px);
+            right: calc(var(--app-frame-x) + 12px);
         }

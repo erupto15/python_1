@@ -1,5 +1,5 @@
 /* Только публичная оболочка веб-версии; данные приложения загружаются напрямую. */
-const SHELL_CACHE = 'guidebook-shell-v111';
+const SHELL_CACHE = 'guidebook-shell-v114';
 const HOME = '/index.html';
 const CORE_ASSETS = new Map([
     ['/boot.js', 'script'],

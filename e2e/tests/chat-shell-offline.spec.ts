@@ -5,6 +5,8 @@ const { BASE_URL, E2E_HOST } = require('../scripts/env');
 
 test.use({
   serviceWorkers: 'allow',
+  // Full Chromium is required: chrome-headless-shell ignores the insecure-origin flag.
+  channel: 'chromium',
   launchOptions: {
     args: [
       `--host-resolver-rules=MAP ${E2E_HOST} 127.0.0.1`,
