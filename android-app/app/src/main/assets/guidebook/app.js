@@ -152,7 +152,8 @@
                     if (node.closest('.leaflet-container')) return true;
                     if (node.closest(
                         '.tabs, .markup-editor-toolbar, .climb-sends-swipe, .grade-visual-strip, '
-                        + '.catalog-table-wrap, .ranking-table-wrap, .photo-album-grid, .photo-wrap'
+                        + '.catalog-table-wrap, .ranking-table-wrap, .photo-album-grid, .photo-wrap, '
+                        + '.app-filter-range'
                     )) {
                         return true;
                     }
@@ -2885,33 +2886,58 @@
             return { ...row, last_at: null, last_message: '', last_sender_name: '', last_message_mine: false, cache_cleared: true };
         }
 
+        function chatClearedThrough(saved, threadId) {
+            const cleared = saved?.clearedThrough;
+            if (cleared && Object.prototype.hasOwnProperty.call(cleared, threadId)) {
+                const value = cleared[threadId];
+                return value == null ? Number.POSITIVE_INFINITY : Number(value) || 0;
+            }
+            return (saved?.offlineDisabledIds || []).includes(threadId) ? Number.POSITIVE_INFINITY : 0;
+        }
+
+        function visibleChatRow(row, saved) {
+            const through = chatClearedThrough(saved, row.id);
+            if (!through) return row;
+            return (Number(row.last_message_id) || 0) > through ? row : withoutChatPreview(row);
+        }
+
         function saveChatList(userId, kind, rows, isCurrent) {
             return useChatCache(['lists'], 'readwrite', (tx) => {
                 const lists = tx.objectStore('lists');
                 const request = lists.get([userId, kind]);
                 request.onsuccess = () => {
-                    const offlineDisabledIds = request.result?.offlineDisabledIds || [];
-                    const disabled = new Set(offlineDisabledIds);
-                    lists.put({ userId, kind, offlineDisabledIds,
-                        rows: rows.map((row) => disabled.has(row.id) ? withoutChatPreview(row) : row) });
+                    const saved = request.result;
+                    const clearedThrough = { ...(saved?.clearedThrough || {}) };
+                    for (const threadId of saved?.offlineDisabledIds || []) {
+                        if (!Object.prototype.hasOwnProperty.call(clearedThrough, threadId)) clearedThrough[threadId] = null;
+                    }
+                    for (const row of rows) {
+                        if (clearedThrough[row.id] == null && Object.prototype.hasOwnProperty.call(clearedThrough, row.id)) {
+                            clearedThrough[row.id] = Number(row.last_message_id) || 0;
+                        }
+                    }
+                    lists.put({
+                        userId, kind, clearedThrough,
+                        rows: rows.map((row) => visibleChatRow(row, { clearedThrough })),
+                    });
                 };
                 return request;
             }, isCurrent);
         }
 
-        function setChatOfflineStorage(userId, kind, threadId, enabled, isCurrent) {
+        function clearCachedChatHistory(userId, kind, threadId, throughId, isCurrent) {
             return useChatCache(['lists', 'messages'], 'readwrite', (tx) => {
-                if (!enabled) tx.objectStore('messages').delete(chatCacheRange(userId, threadId));
+                tx.objectStore('messages').delete(chatCacheRange(userId, threadId));
                 const lists = tx.objectStore('lists');
                 const request = lists.get([userId, kind]);
                 request.onsuccess = () => {
                     const saved = request.result;
-                    const disabled = new Set(saved?.offlineDisabledIds || []);
-                    if (enabled) disabled.delete(threadId);
-                    else disabled.add(threadId);
+                    const clearedThrough = { ...(saved?.clearedThrough || {}), [threadId]: throughId };
                     const rows = saved?.rows || [];
-                    lists.put({ userId, kind, offlineDisabledIds: [...disabled], rows: enabled ? rows
-                        : rows.map((row) => row.id === threadId ? withoutChatPreview(row) : row) });
+                    lists.put({
+                        userId, kind, clearedThrough,
+                        rows: rows.map((row) => row.id === threadId ? withoutChatPreview(row) : row),
+                    });
                 };
             }, isCurrent);
         }
@@ -2935,19 +2961,20 @@
                 const key = [userId, thread.kind];
                 const request = lists.get(key);
                 request.onsuccess = () => {
-                    const offlineDisabledIds = request.result?.offlineDisabledIds || [];
-                    // Check in the same transaction so an open tab cannot undo a clear.
-                    if (offlineDisabledIds.includes(thread.id)) return;
+                    const through = chatClearedThrough(request.result, thread.id);
+                    const visible = through ? rows.filter((row) => row.id > through) : rows;
+                    // Keep cleared history off the device; later messages still cache automatically.
+                    if (through && !visible.length) return;
                     const messages = tx.objectStore('messages');
                     const tail = messages.openCursor(chatCacheRange(userId, thread.id), 'prev');
                     tail.onsuccess = () => {
                         // A failed earlier write must not leave a gap before the saved resume point.
-                        if (afterId > (tail.result?.value.id || 0)) return;
-                        rows.forEach((row) => messages.put({ ...row, userId, threadId: thread.id }));
+                        if (afterId > (tail.result?.value.id || 0) && afterId > through) return;
+                        visible.forEach((row) => messages.put({ ...row, userId, threadId: thread.id }));
                     };
                     const saved = request.result?.rows || [];
                     const existing = saved.find((row) => row.id === thread.id);
-                    const last = rows[rows.length - 1];
+                    const last = visible[visible.length - 1];
                     if (existing && (!last || Date.parse(existing.last_at) > Date.parse(last.created_at))) return;
                     const kinds = new Set((last?.attachments || []).map((file) => file.media_kind));
                     const label = kinds.size > 1 ? 'Вложение' : kinds.has('image') ? 'Фото' : kinds.has('video') ? 'Видео' : '';
@@ -2958,10 +2985,14 @@
                         last_message: last?.body || label,
                         last_sender_name: last?.display_name || '',
                         last_message_mine: last?.mine || false,
+                        last_message_id: last?.id || existing?.last_message_id || 0,
                         cache_cleared: false,
                     };
-                    lists.put({ userId, kind: thread.kind, offlineDisabledIds,
-                        rows: [updated, ...saved.filter((row) => row !== existing)] });
+                    lists.put({
+                        userId, kind: thread.kind,
+                        clearedThrough: request.result?.clearedThrough || {},
+                        rows: [updated, ...saved.filter((row) => row !== existing)],
+                    });
                 };
             }, isCurrent);
         }
@@ -13674,10 +13705,6 @@
                 };
                 this._chatActionTarget = target;
                 document.getElementById('chatsActionsDialogTitle').textContent = target.title;
-                const cacheAction = document.getElementById('chatsClearCacheAction');
-                const offlineDisabled = row.hasAttribute('data-chat-offline-disabled');
-                cacheAction.textContent = offlineDisabled ? 'Сохранять офлайн' : 'Очистить кэш';
-                cacheAction.dataset.cacheAction = offlineDisabled ? 'enable' : 'clear';
                 this.showChatActionDialog('chatsActionsDialog');
             }
 
@@ -13685,10 +13712,6 @@
                 const target = this._chatActionTarget;
                 if (!target || target.userId !== chatCacheAccount() || this._clearingChatCacheFor) return;
                 this.dismissChatActionDialog();
-                if (action === 'enable') {
-                    void this.applyChatAction(action, target);
-                    return;
-                }
                 const deleting = action === 'delete';
                 const title = document.getElementById('chatsCacheDialogTitle');
                 const description = document.getElementById('chatsCacheDialogDescription');
@@ -13696,10 +13719,30 @@
                 title.textContent = deleting ? `Удалить чат «${target.title}»?` : 'Очистить кэш сообщений?';
                 description.textContent = deleting
                     ? 'Чат и его сохранённая копия будут удалены у вас. У других участников переписка останется. Если кто-то напишет снова, чат появится с новой историей.'
-                    : 'Сообщения будут удалены с этого устройства и останутся доступны через интернет. Чтобы снова сохранять этот чат на устройстве, выберите «Сохранять офлайн».';
+                    : 'Сообщения этого чата будут удалены с устройства и больше не появятся в переписке. Новые сообщения снова будут сохраняться автоматически.';
                 confirm.textContent = deleting ? 'Удалить' : 'Очистить';
                 this._confirmedChatAction = { action, target };
                 this.showChatActionDialog('chatsCacheDialog');
+            }
+
+            async chatHistoryClearPoint(userId, chatId, kind) {
+                const saved = await useChatCache(['messages'], 'readonly', (tx) =>
+                    tx.objectStore('messages').getAll(chatCacheRange(userId, chatId)));
+                let throughId = (saved || []).reduce((max, row) => Math.max(max, Number(row.id) || 0), 0);
+                let known = !!(saved && saved.length);
+                try {
+                    const rows = await apiFetchDirect(`/api/chats?kind=${encodeURIComponent(kind)}`, {
+                        cache: 'no-store', timeoutMs: 6500,
+                    });
+                    const row = rows.find((item) => item.id === chatId);
+                    if (row) {
+                        throughId = Math.max(throughId, Number(row.last_message_id) || 0);
+                        known = true;
+                    }
+                } catch (_) {
+                    // Offline clear still hides whatever is already stored on the device.
+                }
+                return known ? throughId : null;
             }
 
             async applyChatAction(action, { userId, chatId, kind }) {
@@ -13708,10 +13751,8 @@
                 const session = this._chatCacheSession = Symbol();
                 const isCurrent = () => session === this._chatCacheSession && userId === chatCacheAccount();
                 const deleting = action === 'delete';
-                const enabling = action === 'enable';
                 const status = document.getElementById('chatsCacheStatus');
-                if (status) status.textContent = deleting ? 'Удаление чата…' :
-                    enabling ? 'Включаем сохранение…' : 'Очистка кэша…';
+                if (status) status.textContent = deleting ? 'Удаление чата…' : 'Очистка кэша…';
                 let refreshList = false;
                 try {
                     if (deleting) {
@@ -13721,15 +13762,13 @@
                             this._chatsListPending = null;
                         }
                     }
+                    const throughId = deleting ? 0 : await this.chatHistoryClearPoint(userId, chatId, kind);
                     const saved = deleting ? await removeCachedChat(userId, kind, chatId)
-                        : await setChatOfflineStorage(userId, kind, chatId, enabling, isCurrent);
+                        : await clearCachedChatHistory(userId, kind, chatId, throughId, isCurrent);
                     if (!isCurrent()) return;
                     if (status) status.textContent = deleting
                         ? (saved ? 'Чат удалён.' : 'Чат удалён. Не удалось очистить его копию на устройстве.')
-                        : enabling
-                        ? (saved ? 'Сохранение включено. Откройте чат с интернетом, чтобы скачать сообщения.'
-                            : 'Не удалось включить сохранение. Попробуйте ещё раз.')
-                        : (saved ? 'Кэш сообщений очищен. Чат доступен только через интернет.'
+                        : (saved ? 'Кэш сообщений очищен.'
                             : 'Не удалось очистить кэш сообщений. Попробуйте ещё раз.');
                     if (!deleting && !saved) return;
                     this._chatsListRequest = null;
@@ -13740,14 +13779,20 @@
                         row?.closest('.chats-thread-row')?.remove();
                         if (this._openChatId === chatId && this.isChatThreadVisible(chatId)) this.showChatsList();
                         void this.refreshChatUnread(true);
-                    } else if (row) {
-                        row.toggleAttribute('data-chat-offline-disabled', !enabling);
-                        const preview = row.querySelector('.chats-preview');
-                        if (preview) preview.textContent = enabling ? 'История не сохранена' : 'Только онлайн';
+                    } else {
+                        const preview = row?.querySelector('.chats-preview');
+                        if (preview) preview.textContent = 'Нет сообщений';
+                        if (this._openChatId === chatId) {
+                            const box = document.getElementById('chatsMessages');
+                            if (box) box.textContent = '';
+                            this._chatLastId = Number.isFinite(throughId) ? throughId : 0;
+                            this._chatCacheLoaded = true;
+                            this.setChatThreadStatus('');
+                        }
                     }
                 } catch (error) {
                     if (isCurrent() && status) status.textContent = !deleting
-                        ? (enabling ? 'Не удалось включить сохранение.' : 'Не удалось очистить кэш сообщений.')
+                        ? 'Не удалось очистить кэш сообщений.'
                         : error?.status
                         ? (error.message || 'Не удалось удалить чат.')
                         : 'Не удалось удалить чат. Проверьте подключение и попробуйте ещё раз.';
@@ -13790,21 +13835,21 @@
 
                 let chatRows = chats.status === 'fulfilled' ? chats.value : [];
                 let fromCache = false;
-                let offlineDisabledIds = [];
+                let cachedList = null;
                 const readCachedList = () => useChatCache(['lists'], 'readonly', (tx) =>
                     tx.objectStore('lists').get([userId, kind]), canUseCache);
                 if (chats.status === 'fulfilled' && userId) {
-                    const saved = await (q ? readCachedList() : saveChatList(userId, kind, chatRows, canUseCache));
+                    if (!q) await saveChatList(userId, kind, chatRows, canUseCache);
+                    cachedList = await readCachedList();
                     if (!isCurrent()) return;
-                    offlineDisabledIds = saved?.offlineDisabledIds || [];
+                    chatRows = chatRows.map((row) => visibleChatRow(row, cachedList));
                 } else if (chats.status === 'rejected' && userId && canUseChatCacheOnError(chats.reason)) {
-                    const saved = await readCachedList();
+                    cachedList = await readCachedList();
                     if (!isCurrent()) return;
-                    if (saved && canUseCache()) {
+                    if (cachedList && canUseCache()) {
                         fromCache = true;
-                        offlineDisabledIds = saved.offlineDisabledIds || [];
                         const termLower = q.toLowerCase();
-                        chatRows = saved.rows.filter((row) => row.title.toLowerCase().includes(termLower) ||
+                        chatRows = cachedList.rows.filter((row) => row.title.toLowerCase().includes(termLower) ||
                             (row.last_message || '').toLowerCase().includes(termLower));
                     }
                 }
@@ -13813,18 +13858,17 @@
                 const peopleRows = people.status === 'fulfilled' ? people.value : [];
                 const trashIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg>';
                 const chatResults = chatRows.map((row) => {
-                    const offlineDisabled = offlineDisabledIds.includes(row.id);
                     const members = Number(row.member_count) || 1;
                     const memberWord = members % 10 === 1 && members % 100 !== 11
                         ? 'участник'
                         : (members % 10 >= 2 && members % 10 <= 4 && (members % 100 < 12 || members % 100 > 14) ? 'участника' : 'участников');
                     const sender = row.last_message_mine ? 'Вы' : row.last_sender_name;
-                    const preview = offlineDisabled ? 'Только онлайн' : row.cache_cleared ? 'История не сохранена' : row.last_message
-                        ? (sender ? `${sender}: ${row.last_message}` : row.last_message)
-                        : (kind === 'event' ? `${members} ${memberWord}` : 'Нет сообщений');
+                    const preview = row.cache_cleared || !row.last_message
+                        ? (kind === 'event' ? `${members} ${memberWord}` : 'Нет сообщений')
+                        : (sender ? `${sender}: ${row.last_message}` : row.last_message);
                     return `
                         <div class="chats-thread-row">
-                            <button type="button" class="chats-row" data-chat-id="${this.escapeHtml(row.id)}"${offlineDisabled ? ' data-chat-offline-disabled' : ''}>
+                            <button type="button" class="chats-row" data-chat-id="${this.escapeHtml(row.id)}">
                                 <span class="chats-row-head">
                                     <strong>${this.escapeHtml(row.title)}</strong>
                                     <span class="chats-unread-badge hidden" data-chats-unread="thread"><span class="visually-hidden">Непрочитанных: </span><span data-chats-unread-value></span></span>
@@ -13936,10 +13980,31 @@
                     this.isChatThreadVisible(chatId) && isSameAccount();
                 try {
                     if (!this._chatCacheLoaded && userId) {
+                        const savedList = await useChatCache(['lists'], 'readonly', (tx) =>
+                            tx.objectStore('lists').get([userId, kind]), () => isCurrent() && canUseCache());
+                        if (!isCurrent()) return;
+                        let through = chatClearedThrough(savedList, chatId);
+                        if (through === Number.POSITIVE_INFINITY) {
+                            try {
+                                const rows = await apiFetchDirect(`/api/chats?kind=${encodeURIComponent(kind)}`, {
+                                    cache: 'no-store', timeoutMs: 6500,
+                                });
+                                const row = rows.find((item) => item.id === chatId);
+                                const lastId = Number(row?.last_message_id) || 0;
+                                await clearCachedChatHistory(userId, kind, chatId, lastId, canUseCache);
+                                through = lastId;
+                            } catch (_) {
+                                this._chatCacheLoaded = true;
+                                this.setChatThreadStatus('Нет связи с сервером. На устройстве пока нет сообщений из этого чата.');
+                                return;
+                            }
+                        }
+                        if (Number.isFinite(through) && through > this._chatLastId) this._chatLastId = through;
                         const saved = await useChatCache(['messages'], 'readonly', (tx) =>
                             tx.objectStore('messages').getAll(chatCacheRange(userId, chatId)), () => isCurrent() && canUseCache());
                         if (!isCurrent()) return;
-                        if (saved?.length && canUseCache()) this.appendChatMessages(saved);
+                        const visible = through ? (saved || []).filter((row) => row.id > through) : saved;
+                        if (visible?.length && canUseCache()) this.appendChatMessages(visible);
                         this._chatCacheLoaded = true;
                     }
                     const thread = { id: chatId, title: this._openChatTitle, kind };
@@ -14035,8 +14100,7 @@
                 });
                 document.getElementById('chatsLoginBtn')?.addEventListener('click', () => this.openAuthDialog('login'));
                 document.getElementById('chatsDeleteAction')?.addEventListener('click', () => this.confirmChatAction('delete'));
-                document.getElementById('chatsClearCacheAction')?.addEventListener('click', (event) =>
-                    this.confirmChatAction(event.currentTarget.dataset.cacheAction || 'clear'));
+                document.getElementById('chatsClearCacheAction')?.addEventListener('click', () => this.confirmChatAction('clear'));
                 document.querySelectorAll('#chatsActionsDialog form, #chatsCacheDialog form').forEach((form) => {
                     form.addEventListener('submit', (event) => {
                         event.preventDefault();
@@ -14886,13 +14950,82 @@
                 if (fill) {
                     const start = from / max;
                     const end = to / max;
-                    fill.style.left = `calc(14px + (100% - 28px) * ${start})`;
-                    fill.style.width = `calc((100% - 28px) * ${Math.max(0, end - start)})`;
+                    fill.style.left = `calc(23px + (100% - 46px) * ${start})`;
+                    fill.style.width = `calc((100% - 46px) * ${Math.max(0, end - start)})`;
                 }
                 const fromLabel = document.getElementById('guideFilterGradeFromLabel');
                 const toLabel = document.getElementById('guideFilterGradeToLabel');
-                if (fromLabel) fromLabel.textContent = this.guideFilterGradeLabel(scale[from]);
-                if (toLabel) toLabel.textContent = this.guideFilterGradeLabel(scale[to]);
+                if (fromLabel) {
+                    fromLabel.textContent = this.guideFilterGradeLabel(scale[from]);
+                    fromLabel.style.left = `calc(23px + (100% - 46px) * ${from / max})`;
+                }
+                if (toLabel) {
+                    toLabel.textContent = this.guideFilterGradeLabel(scale[to]);
+                    toLabel.style.left = `calc(23px + (100% - 46px) * ${to / max})`;
+                }
+            }
+
+            guideFilterRangeIndexFromClientX(clientX) {
+                const root = document.querySelector('.app-filter-range');
+                const scale = this.guideFilterGradeScale();
+                const max = Math.max(1, scale.length - 1);
+                if (!root) return 0;
+                const rect = root.getBoundingClientRect();
+                const pad = 23;
+                const usable = Math.max(1, rect.width - pad * 2);
+                const ratio = Math.max(0, Math.min(1, (clientX - rect.left - pad) / usable));
+                return Math.round(ratio * max);
+            }
+
+            setGuideFilterRangeThumb(which, index) {
+                const draft = this.guideFilterDraft();
+                const max = Math.max(1, this.guideFilterGradeScale().length - 1);
+                const next = Math.max(0, Math.min(max, Number(index) || 0));
+                if (which === 'from') draft.gradeFromIndex = Math.min(next, draft.gradeToIndex);
+                else draft.gradeToIndex = Math.max(next, draft.gradeFromIndex);
+                this.syncGuideFilterRangeUi();
+            }
+
+            bindGuideFilterRangePointer() {
+                const root = document.querySelector('.app-filter-range');
+                if (!root || root.dataset.pointerBound === '1') return;
+                root.dataset.pointerBound = '1';
+                let activeThumb = '';
+                const pickThumb = (clientX) => {
+                    const draft = this.guideFilterDraft();
+                    const index = this.guideFilterRangeIndexFromClientX(clientX);
+                    if (draft.gradeFromIndex === draft.gradeToIndex) {
+                        if (index < draft.gradeFromIndex) return 'from';
+                        if (index > draft.gradeToIndex) return 'to';
+                        return draft.gradeFromIndex <= 0 ? 'to' : 'from';
+                    }
+                    const fromDist = Math.abs(index - draft.gradeFromIndex);
+                    const toDist = Math.abs(index - draft.gradeToIndex);
+                    return fromDist <= toDist ? 'from' : 'to';
+                };
+                const moveThumb = (clientX) => {
+                    if (!activeThumb) return;
+                    this.setGuideFilterRangeThumb(activeThumb, this.guideFilterRangeIndexFromClientX(clientX));
+                };
+                root.addEventListener('pointerdown', (e) => {
+                    if (e.pointerType === 'mouse' && e.button !== 0) return;
+                    activeThumb = pickThumb(e.clientX);
+                    try {
+                        root.setPointerCapture(e.pointerId);
+                    } catch (_) { /* ignore */ }
+                    moveThumb(e.clientX);
+                    e.preventDefault();
+                });
+                root.addEventListener('pointermove', (e) => {
+                    if (!activeThumb) return;
+                    moveThumb(e.clientX);
+                    e.preventDefault();
+                });
+                const stopThumb = () => {
+                    activeThumb = '';
+                };
+                root.addEventListener('pointerup', stopThumb);
+                root.addEventListener('pointercancel', stopThumb);
             }
 
             guideFilterCheckHtml(kind, id, checked, climbKey = '') {
@@ -14902,6 +15035,14 @@
 
             guideFilterArrowHtml() {
                 return '<span class="app-filter-arrow" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M2.2 4.2 6 8l3.8-3.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>';
+            }
+
+            guideFilterPlaceCopyHtml(name, desc, canExpand, expanded) {
+                const title = `<span class="app-filter-name">${this.escapeHtml(name)}</span>`;
+                const heading = canExpand
+                    ? `<button type="button" class="app-filter-place-toggle" aria-expanded="${expanded}">${title}${this.guideFilterArrowHtml()}</button>`
+                    : title;
+                return `<div class="app-filter-copy">${heading}${expanded && desc ? `<div class="app-filter-desc">${this.escapeHtml(desc)}</div>` : ''}</div>`;
             }
 
             guideFilterClimbRows(sectorId) {
@@ -14941,34 +15082,34 @@
                     const areaSectors = sectors
                         .filter((item) => Number(item.areaId) === areaId)
                         .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ru'));
-                    const expanded = open.area.has(areaId);
-                    const canExpand = areaSectors.length > 0;
+                    const areaDesc = String(area.description || '').trim();
+                    const canExpand = areaSectors.length > 0 || !!areaDesc;
+                    const expanded = canExpand && open.area.has(areaId);
                     const sectorHtml = expanded ? areaSectors.map((sector) => {
                         const sectorId = Number(sector.id);
-                        const sectorOpen = open.sector.has(sectorId);
                         const climbs = [
                             ...getRoutes().filter((item) => Number(item.sectorId) === sectorId),
                             ...getBoulders().filter((item) => Number(item.sectorId) === sectorId)
                         ];
-                        const sectorCanExpand = climbs.length > 0;
+                        const sectorDesc = String(sector.description || '').trim();
+                        const sectorCanExpand = climbs.length > 0 || !!sectorDesc;
+                        const sectorOpen = sectorCanExpand && open.sector.has(sectorId);
                         return `
                             <div class="app-filter-node app-filter-node--sector${sectorOpen ? ' is-open' : ''}">
                                 <div class="app-filter-row${sectorCanExpand ? '' : ' app-filter-row--leaf'}" ${sectorCanExpand ? `data-filter-toggle="sector" data-id="${sectorId}"` : ''}>
-                                    <span class="app-filter-name">${this.escapeHtml(sector.name || 'Сектор')}</span>
-                                    ${sectorCanExpand ? this.guideFilterArrowHtml() : ''}
+                                    ${this.guideFilterPlaceCopyHtml(sector.name || 'Сектор', sectorDesc, sectorCanExpand, sectorOpen)}
                                     ${this.guideFilterCheckHtml('sector', sectorId, draft.sectorIds.has(sectorId))}
                                 </div>
-                                ${sectorOpen ? `<div class="app-filter-children">${this.guideFilterClimbRows(sectorId)}</div>` : ''}
+                                ${sectorOpen && climbs.length ? `<div class="app-filter-children">${this.guideFilterClimbRows(sectorId)}</div>` : ''}
                             </div>`;
                     }).join('') : '';
                     return `
                         <div class="app-filter-node${expanded ? ' is-open' : ''}">
                             <div class="app-filter-row${canExpand ? '' : ' app-filter-row--leaf'}" ${canExpand ? `data-filter-toggle="area" data-id="${areaId}"` : ''}>
-                                <span class="app-filter-name">${this.escapeHtml(area.name || 'Район')}</span>
-                                ${canExpand ? this.guideFilterArrowHtml() : ''}
+                                ${this.guideFilterPlaceCopyHtml(area.name || 'Район', areaDesc, canExpand, expanded)}
                                 ${this.guideFilterCheckHtml('area', areaId, draft.areaIds.has(areaId))}
                             </div>
-                            ${expanded ? `<div class="app-filter-children">${sectorHtml}</div>` : ''}
+                            ${sectorHtml ? `<div class="app-filter-children">${sectorHtml}</div>` : ''}
                         </div>`;
                 }).join('');
             }
@@ -15066,8 +15207,100 @@
                 this.closeAppMenu();
                 this.beginGuideFilterDraft();
                 this.syncGuideFilterRangeUi();
+                this.bindGuideFilterRangePointer();
                 this.renderGuideFilterPlaces();
                 this.showDialog('guideFiltersDialog');
+            }
+
+            legalDocCatalog() {
+                return {
+                    'privacy.html': 'Политика конфиденциальности',
+                    'consent-processing.html': 'Согласие на обработку данных',
+                    'consent-dissemination.html': 'Согласие на распространение данных',
+                    'cookies.html': 'Файлы cookie',
+                    'consent-ads.html': 'Рекламная рассылка',
+                    'offer.html': 'Пользовательское соглашение',
+                    'delete-account.html': 'Удаление аккаунта',
+                };
+            }
+
+            legalDocFromHref(href) {
+                try {
+                    const url = new URL(href, window.location.href);
+                    if (url.origin !== window.location.origin) return null;
+                    const path = url.pathname.replace(/\/+$/, '') || '/';
+                    if (path === '/legal') return '';
+                    const match = path.match(/^\/legal\/([a-z0-9.-]+\.html)$/i);
+                    if (!match) return null;
+                    return this.legalDocCatalog()[match[1]] ? match[1] : null;
+                } catch (_) {
+                    return null;
+                }
+            }
+
+            showDocumentsIndex() {
+                this._legalDocOpen = '';
+                const title = document.getElementById('documentsDialogTitle');
+                const subtitle = document.getElementById('documentsDialogSubtitle');
+                const index = document.getElementById('documentsIndex');
+                const article = document.getElementById('documentsArticle');
+                if (title) title.textContent = 'Документы';
+                if (subtitle) {
+                    subtitle.textContent = 'Политики и согласия сервиса';
+                    subtitle.classList.remove('hidden');
+                }
+                index?.classList.remove('hidden');
+                if (article) {
+                    article.classList.add('hidden');
+                    article.innerHTML = '';
+                }
+            }
+
+            async openDocuments(docName) {
+                this.closeAppMenu();
+                this.showDocumentsIndex();
+                this.showDialog('documentsDialog');
+                if (docName) await this.openLegalDocument(docName);
+            }
+
+            async openLegalDocument(docName) {
+                const catalog = this.legalDocCatalog();
+                const file = catalog[docName] ? docName : '';
+                if (!file) {
+                    this.showDocumentsIndex();
+                    return;
+                }
+                const title = document.getElementById('documentsDialogTitle');
+                const subtitle = document.getElementById('documentsDialogSubtitle');
+                const index = document.getElementById('documentsIndex');
+                const article = document.getElementById('documentsArticle');
+                this._legalDocOpen = file;
+                if (title) title.textContent = catalog[file];
+                if (subtitle) subtitle.classList.add('hidden');
+                index?.classList.add('hidden');
+                if (article) {
+                    article.classList.remove('hidden');
+                    article.innerHTML = '<p class="app-documents-status">Загрузка…</p>';
+                }
+                this.resetDialogScroll(document.getElementById('documentsDialog'));
+                try {
+                    const response = await fetch(`/legal/${file}`, { credentials: 'same-origin' });
+                    const html = await response.text();
+                    const parsed = new DOMParser().parseFromString(html, 'text/html');
+                    const card = parsed.querySelector('.legal-card');
+                    if (!response.ok || !card) throw new Error('legal document missing');
+                    card.querySelectorAll('script').forEach((node) => node.remove());
+                    if (this._legalDocOpen !== file || !article) return;
+                    article.innerHTML = card.innerHTML;
+                    article.querySelectorAll('a[href]').forEach((link) => {
+                        const next = this.legalDocFromHref(link.getAttribute('href') || '');
+                        if (next === null) return;
+                        link.setAttribute('data-legal-open', next);
+                    });
+                } catch (_) {
+                    if (this._legalDocOpen !== file || !article) return;
+                    article.innerHTML = '<p class="app-documents-status">Не удалось открыть документ. Попробуйте ещё раз.</p>';
+                }
             }
 
             async openFavorites() {
@@ -17501,6 +17734,30 @@
                         window.handleGuidebookSystemBack();
                     }
                 });
+                document.addEventListener('click', (e) => {
+                    const legalLink = e.target.closest('[data-legal-open], a[href^="/legal"]');
+                    if (!legalLink) return;
+                    const href = legalLink.getAttribute('data-legal-open');
+                    const docName = href !== null && href !== undefined && legalLink.hasAttribute('data-legal-open')
+                        ? href
+                        : this.legalDocFromHref(legalLink.getAttribute('href') || '');
+                    if (docName === null) return;
+                    e.preventDefault();
+                    if (legalLink.closest('#documentsDialog') && docName) {
+                        void this.openLegalDocument(docName);
+                        return;
+                    }
+                    if (legalLink.closest('#documentsDialog') && !docName) {
+                        this.showDocumentsIndex();
+                        return;
+                    }
+                    void this.openDocuments(docName || '');
+                });
+                document.getElementById('documentsIndex')?.addEventListener('click', (e) => {
+                    const row = e.target.closest('[data-legal-doc]');
+                    if (!row) return;
+                    void this.openLegalDocument(row.getAttribute('data-legal-doc') || '');
+                });
                 document.getElementById('appMenu')?.addEventListener('click', (e) => {
                     e.stopPropagation();
                     const item = e.target.closest('[data-app-menu]');
@@ -17525,7 +17782,7 @@
                             }
                         }
                         else if (action === 'filters') this.openGuideFilters();
-                        else if (action === 'documents') window.location.href = '/legal/';
+                        else if (action === 'documents') void this.openDocuments();
                         return;
                     }
                     if (e.target.closest('#appMenuBtn')) {
@@ -17556,17 +17813,22 @@
                 };
                 document.getElementById('guideFilterGradeFrom')?.addEventListener('input', onGuideFilterRange('from'));
                 document.getElementById('guideFilterGradeTo')?.addEventListener('input', onGuideFilterRange('to'));
+                this.bindGuideFilterRangePointer();
                 document.getElementById('guideFilterPlaces')?.addEventListener('click', (e) => {
-                    if (e.target.closest('.app-filter-check')) return;
+                    if (e.target.closest('.app-filter-check, .app-filter-desc')) return;
                     const row = e.target.closest('[data-filter-toggle]');
                     if (!row) return;
                     const id = Number(row.dataset.id);
-                    const set = row.dataset.filterToggle === 'sector'
-                        ? this._guideFilterOpen.sector
-                        : this._guideFilterOpen.area;
+                    const kind = row.dataset.filterToggle === 'sector' ? 'sector' : 'area';
+                    const set = this._guideFilterOpen[kind];
+                    const keepFocus = row.contains(document.activeElement);
                     if (set.has(id)) set.delete(id);
                     else set.add(id);
                     this.renderGuideFilterPlaces();
+                    if (keepFocus) {
+                        e.currentTarget.querySelector(`[data-filter-toggle="${kind}"][data-id="${id}"] .app-filter-place-toggle`)
+                            ?.focus({ preventScroll: true });
+                    }
                 });
                 document.getElementById('guideFilterPlaces')?.addEventListener('change', (e) => {
                     const input = e.target.closest('[data-filter-check]');
@@ -18496,6 +18758,11 @@
                 }
                 const el = document.getElementById(dialogId);
                 if (!el || el.classList.contains('hidden')) return;
+                if (dialogId === 'documentsDialog' && this._legalDocOpen) {
+                    this.showDocumentsIndex();
+                    this.resetDialogScroll(el);
+                    return;
+                }
                 if (dialogId === 'sectorDialog') this._pendingMapPinCreate = null;
                 if (dialogId === 'quickBoulderDialog') this._lockBoulderPin = null;
                 el.classList.add('hidden');
@@ -22731,13 +22998,17 @@
             if (window.GuidebookMapTiles?.ensureConfig) {
                 await window.GuidebookMapTiles.ensureConfig();
             }
-            await clearServiceWorkers();
+            const usesNativeShell = isStandaloneShell() || window.isTelegramMiniAppLaunch?.();
+            if (usesNativeShell) await clearServiceWorkers();
             const hadLocalCatalog = bootstrapCatalogFromStorage();
             bindPreventHorizontalPageShift();
             bindBlurControlFocusAfterTap();
             bootTelegramShell();
             purgeLegacySocialAuthSession();
             window.app = new ClimbingApp();
+            if (!usesNativeShell && 'serviceWorker' in navigator) {
+                void navigator.serviceWorker.register('/sw.js').catch(() => {});
+            }
             bootTelegramShell();
             scheduleTelegramShellRetry();
             if (hadLocalCatalog) {

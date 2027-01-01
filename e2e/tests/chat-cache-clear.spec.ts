@@ -83,7 +83,7 @@ function cachedMessageCount(page: Page, userId: string, threadId: string) {
   }), { userId, threadId });
 }
 
-test('clearing the cache keeps history online without saving it again until enabled', async ({ page }, testInfo) => {
+test('clearing the cache removes chat messages and later messages still save automatically', async ({ page }, testInfo) => {
   const recipient = await registerViaApi(uniqueEmail('cache-recipient'), PASSWORD, 'Михаил Орлов');
   const { id, messagesApi, seeded } = await seedChat(recipient.user.id, SENDER_NAME, MESSAGES);
   const row = chatRow(page, id);
@@ -139,49 +139,54 @@ test('clearing the cache keeps history online without saving it again until enab
 
     await page.route(isChatApi, (route) => route.abort());
     await reloadChatList(page);
-    await expect(preview).toHaveText('Только онлайн');
+    await expect(preview).toHaveText('Нет сообщений');
     await row.click();
-    await expect(threadStatus(page)).toContainText(/нет сообщений/i);
     await expect(bubbles(page)).toHaveCount(0);
   });
 
-  await test.step('Read server history online without restoring the cleared cache', async () => {
+  await test.step('Opening the chat online still shows an empty conversation', async () => {
     await expectServerHistory(messagesApi, recipient.access_token, seeded);
     await page.unroute(isChatApi);
-    await expect(bubbles(page)).toHaveText(expectedBubbles);
+    await expect(bubbles(page)).toHaveCount(0);
     await reloadChatList(page);
-    await expect(preview).toHaveText('Только онлайн');
+    await expect(preview).toHaveText('Нет сообщений');
     await row.click();
-    await expect(bubbles(page)).toHaveText(expectedBubbles);
+    await expect(bubbles(page)).toHaveCount(0);
     await page.locator('#chatsThreadBack').click();
-    await expect(preview).toHaveText('Только онлайн');
+    const { menu, clear } = await openActions(page, rowActions(page, id));
+    await expect(menu.getByRole('button', { name: 'Сохранять офлайн', exact: true })).toHaveCount(0);
+    await expect(clear).toBeVisible();
+    await menu.getByRole('button', { name: 'Отмена', exact: true }).click();
 
     await page.route(isChatApi, (route) => route.abort());
     await reloadChatList(page);
-    await expect(preview).toHaveText('Только онлайн');
+    await expect(preview).toHaveText('Нет сообщений');
     await row.click();
-    await expect(threadStatus(page)).toContainText(/нет сообщений/i);
     await expect(bubbles(page)).toHaveCount(0);
     await expect.poll(() => cachedMessageCount(page, recipient.user.id, id)).toBe(0);
   });
 
-  await test.step('Enable offline storage and download the chat again', async () => {
+  await test.step('A new message appears and is cached automatically', async () => {
     await page.unroute(isChatApi);
     await page.locator('#chatsThreadBack').click();
-    await expect(preview).toHaveText('Только онлайн');
-    await rowActions(page, id).click();
-    await page.locator('#chatsActionsDialog').getByRole('button', { name: 'Сохранять офлайн', exact: true }).click();
-    await expect(cacheStatus(page)).toContainText('Сохранение включено');
+    const next = 'Новая точка сбора у парковки';
+    await api(messagesApi, { method: 'POST', token: (await api<{ access_token: string }>('/api/auth/login', {
+      method: 'POST', body: { email: recipient.user.email, password: PASSWORD },
+    })).access_token, body: { body: next } });
+    await reloadChatList(page);
+    await expect(preview).toHaveText(`Вы: ${next}`);
     await row.click();
-    await expect(bubbles(page)).toHaveText(expectedBubbles);
-    await expect.poll(() => cachedMessageCount(page, recipient.user.id, id)).toBe(seeded.length);
+    await expect(bubbles(page)).toHaveCount(1);
+    await expect(bubbles(page).first()).toContainText(next);
+    await expect.poll(() => cachedMessageCount(page, recipient.user.id, id)).toBe(1);
 
     await page.route(isChatApi, (route) => route.abort());
     await reloadChatList(page);
-    await expect(preview).toHaveText(`${SENDER_NAME}: ${MESSAGES[1]}`);
+    await expect(preview).toHaveText(`Вы: ${next}`);
     await row.click();
     await expect(threadStatus(page)).toContainText(/сохранённые сообщения/i);
-    await expect(bubbles(page)).toHaveText(expectedBubbles);
+    await expect(bubbles(page)).toHaveCount(1);
+    await expect(bubbles(page).first()).toContainText(next);
   });
 });
 

@@ -2886,33 +2886,58 @@
             return { ...row, last_at: null, last_message: '', last_sender_name: '', last_message_mine: false, cache_cleared: true };
         }
 
+        function chatClearedThrough(saved, threadId) {
+            const cleared = saved?.clearedThrough;
+            if (cleared && Object.prototype.hasOwnProperty.call(cleared, threadId)) {
+                const value = cleared[threadId];
+                return value == null ? Number.POSITIVE_INFINITY : Number(value) || 0;
+            }
+            return (saved?.offlineDisabledIds || []).includes(threadId) ? Number.POSITIVE_INFINITY : 0;
+        }
+
+        function visibleChatRow(row, saved) {
+            const through = chatClearedThrough(saved, row.id);
+            if (!through) return row;
+            return (Number(row.last_message_id) || 0) > through ? row : withoutChatPreview(row);
+        }
+
         function saveChatList(userId, kind, rows, isCurrent) {
             return useChatCache(['lists'], 'readwrite', (tx) => {
                 const lists = tx.objectStore('lists');
                 const request = lists.get([userId, kind]);
                 request.onsuccess = () => {
-                    const offlineDisabledIds = request.result?.offlineDisabledIds || [];
-                    const disabled = new Set(offlineDisabledIds);
-                    lists.put({ userId, kind, offlineDisabledIds,
-                        rows: rows.map((row) => disabled.has(row.id) ? withoutChatPreview(row) : row) });
+                    const saved = request.result;
+                    const clearedThrough = { ...(saved?.clearedThrough || {}) };
+                    for (const threadId of saved?.offlineDisabledIds || []) {
+                        if (!Object.prototype.hasOwnProperty.call(clearedThrough, threadId)) clearedThrough[threadId] = null;
+                    }
+                    for (const row of rows) {
+                        if (clearedThrough[row.id] == null && Object.prototype.hasOwnProperty.call(clearedThrough, row.id)) {
+                            clearedThrough[row.id] = Number(row.last_message_id) || 0;
+                        }
+                    }
+                    lists.put({
+                        userId, kind, clearedThrough,
+                        rows: rows.map((row) => visibleChatRow(row, { clearedThrough })),
+                    });
                 };
                 return request;
             }, isCurrent);
         }
 
-        function setChatOfflineStorage(userId, kind, threadId, enabled, isCurrent) {
+        function clearCachedChatHistory(userId, kind, threadId, throughId, isCurrent) {
             return useChatCache(['lists', 'messages'], 'readwrite', (tx) => {
-                if (!enabled) tx.objectStore('messages').delete(chatCacheRange(userId, threadId));
+                tx.objectStore('messages').delete(chatCacheRange(userId, threadId));
                 const lists = tx.objectStore('lists');
                 const request = lists.get([userId, kind]);
                 request.onsuccess = () => {
                     const saved = request.result;
-                    const disabled = new Set(saved?.offlineDisabledIds || []);
-                    if (enabled) disabled.delete(threadId);
-                    else disabled.add(threadId);
+                    const clearedThrough = { ...(saved?.clearedThrough || {}), [threadId]: throughId };
                     const rows = saved?.rows || [];
-                    lists.put({ userId, kind, offlineDisabledIds: [...disabled], rows: enabled ? rows
-                        : rows.map((row) => row.id === threadId ? withoutChatPreview(row) : row) });
+                    lists.put({
+                        userId, kind, clearedThrough,
+                        rows: rows.map((row) => row.id === threadId ? withoutChatPreview(row) : row),
+                    });
                 };
             }, isCurrent);
         }
@@ -2936,19 +2961,20 @@
                 const key = [userId, thread.kind];
                 const request = lists.get(key);
                 request.onsuccess = () => {
-                    const offlineDisabledIds = request.result?.offlineDisabledIds || [];
-                    // Check in the same transaction so an open tab cannot undo a clear.
-                    if (offlineDisabledIds.includes(thread.id)) return;
+                    const through = chatClearedThrough(request.result, thread.id);
+                    const visible = through ? rows.filter((row) => row.id > through) : rows;
+                    // Keep cleared history off the device; later messages still cache automatically.
+                    if (through && !visible.length) return;
                     const messages = tx.objectStore('messages');
                     const tail = messages.openCursor(chatCacheRange(userId, thread.id), 'prev');
                     tail.onsuccess = () => {
                         // A failed earlier write must not leave a gap before the saved resume point.
-                        if (afterId > (tail.result?.value.id || 0)) return;
-                        rows.forEach((row) => messages.put({ ...row, userId, threadId: thread.id }));
+                        if (afterId > (tail.result?.value.id || 0) && afterId > through) return;
+                        visible.forEach((row) => messages.put({ ...row, userId, threadId: thread.id }));
                     };
                     const saved = request.result?.rows || [];
                     const existing = saved.find((row) => row.id === thread.id);
-                    const last = rows[rows.length - 1];
+                    const last = visible[visible.length - 1];
                     if (existing && (!last || Date.parse(existing.last_at) > Date.parse(last.created_at))) return;
                     const kinds = new Set((last?.attachments || []).map((file) => file.media_kind));
                     const label = kinds.size > 1 ? 'Вложение' : kinds.has('image') ? 'Фото' : kinds.has('video') ? 'Видео' : '';
@@ -2959,10 +2985,14 @@
                         last_message: last?.body || label,
                         last_sender_name: last?.display_name || '',
                         last_message_mine: last?.mine || false,
+                        last_message_id: last?.id || existing?.last_message_id || 0,
                         cache_cleared: false,
                     };
-                    lists.put({ userId, kind: thread.kind, offlineDisabledIds,
-                        rows: [updated, ...saved.filter((row) => row !== existing)] });
+                    lists.put({
+                        userId, kind: thread.kind,
+                        clearedThrough: request.result?.clearedThrough || {},
+                        rows: [updated, ...saved.filter((row) => row !== existing)],
+                    });
                 };
             }, isCurrent);
         }
@@ -13675,10 +13705,6 @@
                 };
                 this._chatActionTarget = target;
                 document.getElementById('chatsActionsDialogTitle').textContent = target.title;
-                const cacheAction = document.getElementById('chatsClearCacheAction');
-                const offlineDisabled = row.hasAttribute('data-chat-offline-disabled');
-                cacheAction.textContent = offlineDisabled ? 'Сохранять офлайн' : 'Очистить кэш';
-                cacheAction.dataset.cacheAction = offlineDisabled ? 'enable' : 'clear';
                 this.showChatActionDialog('chatsActionsDialog');
             }
 
@@ -13686,10 +13712,6 @@
                 const target = this._chatActionTarget;
                 if (!target || target.userId !== chatCacheAccount() || this._clearingChatCacheFor) return;
                 this.dismissChatActionDialog();
-                if (action === 'enable') {
-                    void this.applyChatAction(action, target);
-                    return;
-                }
                 const deleting = action === 'delete';
                 const title = document.getElementById('chatsCacheDialogTitle');
                 const description = document.getElementById('chatsCacheDialogDescription');
@@ -13697,10 +13719,30 @@
                 title.textContent = deleting ? `Удалить чат «${target.title}»?` : 'Очистить кэш сообщений?';
                 description.textContent = deleting
                     ? 'Чат и его сохранённая копия будут удалены у вас. У других участников переписка останется. Если кто-то напишет снова, чат появится с новой историей.'
-                    : 'Сообщения будут удалены с этого устройства и останутся доступны через интернет. Чтобы снова сохранять этот чат на устройстве, выберите «Сохранять офлайн».';
+                    : 'Сообщения этого чата будут удалены с устройства и больше не появятся в переписке. Новые сообщения снова будут сохраняться автоматически.';
                 confirm.textContent = deleting ? 'Удалить' : 'Очистить';
                 this._confirmedChatAction = { action, target };
                 this.showChatActionDialog('chatsCacheDialog');
+            }
+
+            async chatHistoryClearPoint(userId, chatId, kind) {
+                const saved = await useChatCache(['messages'], 'readonly', (tx) =>
+                    tx.objectStore('messages').getAll(chatCacheRange(userId, chatId)));
+                let throughId = (saved || []).reduce((max, row) => Math.max(max, Number(row.id) || 0), 0);
+                let known = !!(saved && saved.length);
+                try {
+                    const rows = await apiFetchDirect(`/api/chats?kind=${encodeURIComponent(kind)}`, {
+                        cache: 'no-store', timeoutMs: 6500,
+                    });
+                    const row = rows.find((item) => item.id === chatId);
+                    if (row) {
+                        throughId = Math.max(throughId, Number(row.last_message_id) || 0);
+                        known = true;
+                    }
+                } catch (_) {
+                    // Offline clear still hides whatever is already stored on the device.
+                }
+                return known ? throughId : null;
             }
 
             async applyChatAction(action, { userId, chatId, kind }) {
@@ -13709,10 +13751,8 @@
                 const session = this._chatCacheSession = Symbol();
                 const isCurrent = () => session === this._chatCacheSession && userId === chatCacheAccount();
                 const deleting = action === 'delete';
-                const enabling = action === 'enable';
                 const status = document.getElementById('chatsCacheStatus');
-                if (status) status.textContent = deleting ? 'Удаление чата…' :
-                    enabling ? 'Включаем сохранение…' : 'Очистка кэша…';
+                if (status) status.textContent = deleting ? 'Удаление чата…' : 'Очистка кэша…';
                 let refreshList = false;
                 try {
                     if (deleting) {
@@ -13722,15 +13762,13 @@
                             this._chatsListPending = null;
                         }
                     }
+                    const throughId = deleting ? 0 : await this.chatHistoryClearPoint(userId, chatId, kind);
                     const saved = deleting ? await removeCachedChat(userId, kind, chatId)
-                        : await setChatOfflineStorage(userId, kind, chatId, enabling, isCurrent);
+                        : await clearCachedChatHistory(userId, kind, chatId, throughId, isCurrent);
                     if (!isCurrent()) return;
                     if (status) status.textContent = deleting
                         ? (saved ? 'Чат удалён.' : 'Чат удалён. Не удалось очистить его копию на устройстве.')
-                        : enabling
-                        ? (saved ? 'Сохранение включено. Откройте чат с интернетом, чтобы скачать сообщения.'
-                            : 'Не удалось включить сохранение. Попробуйте ещё раз.')
-                        : (saved ? 'Кэш сообщений очищен. Чат доступен только через интернет.'
+                        : (saved ? 'Кэш сообщений очищен.'
                             : 'Не удалось очистить кэш сообщений. Попробуйте ещё раз.');
                     if (!deleting && !saved) return;
                     this._chatsListRequest = null;
@@ -13741,14 +13779,20 @@
                         row?.closest('.chats-thread-row')?.remove();
                         if (this._openChatId === chatId && this.isChatThreadVisible(chatId)) this.showChatsList();
                         void this.refreshChatUnread(true);
-                    } else if (row) {
-                        row.toggleAttribute('data-chat-offline-disabled', !enabling);
-                        const preview = row.querySelector('.chats-preview');
-                        if (preview) preview.textContent = enabling ? 'История не сохранена' : 'Только онлайн';
+                    } else {
+                        const preview = row?.querySelector('.chats-preview');
+                        if (preview) preview.textContent = 'Нет сообщений';
+                        if (this._openChatId === chatId) {
+                            const box = document.getElementById('chatsMessages');
+                            if (box) box.textContent = '';
+                            this._chatLastId = Number.isFinite(throughId) ? throughId : 0;
+                            this._chatCacheLoaded = true;
+                            this.setChatThreadStatus('');
+                        }
                     }
                 } catch (error) {
                     if (isCurrent() && status) status.textContent = !deleting
-                        ? (enabling ? 'Не удалось включить сохранение.' : 'Не удалось очистить кэш сообщений.')
+                        ? 'Не удалось очистить кэш сообщений.'
                         : error?.status
                         ? (error.message || 'Не удалось удалить чат.')
                         : 'Не удалось удалить чат. Проверьте подключение и попробуйте ещё раз.';
@@ -13791,21 +13835,21 @@
 
                 let chatRows = chats.status === 'fulfilled' ? chats.value : [];
                 let fromCache = false;
-                let offlineDisabledIds = [];
+                let cachedList = null;
                 const readCachedList = () => useChatCache(['lists'], 'readonly', (tx) =>
                     tx.objectStore('lists').get([userId, kind]), canUseCache);
                 if (chats.status === 'fulfilled' && userId) {
-                    const saved = await (q ? readCachedList() : saveChatList(userId, kind, chatRows, canUseCache));
+                    if (!q) await saveChatList(userId, kind, chatRows, canUseCache);
+                    cachedList = await readCachedList();
                     if (!isCurrent()) return;
-                    offlineDisabledIds = saved?.offlineDisabledIds || [];
+                    chatRows = chatRows.map((row) => visibleChatRow(row, cachedList));
                 } else if (chats.status === 'rejected' && userId && canUseChatCacheOnError(chats.reason)) {
-                    const saved = await readCachedList();
+                    cachedList = await readCachedList();
                     if (!isCurrent()) return;
-                    if (saved && canUseCache()) {
+                    if (cachedList && canUseCache()) {
                         fromCache = true;
-                        offlineDisabledIds = saved.offlineDisabledIds || [];
                         const termLower = q.toLowerCase();
-                        chatRows = saved.rows.filter((row) => row.title.toLowerCase().includes(termLower) ||
+                        chatRows = cachedList.rows.filter((row) => row.title.toLowerCase().includes(termLower) ||
                             (row.last_message || '').toLowerCase().includes(termLower));
                     }
                 }
@@ -13814,18 +13858,17 @@
                 const peopleRows = people.status === 'fulfilled' ? people.value : [];
                 const trashIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg>';
                 const chatResults = chatRows.map((row) => {
-                    const offlineDisabled = offlineDisabledIds.includes(row.id);
                     const members = Number(row.member_count) || 1;
                     const memberWord = members % 10 === 1 && members % 100 !== 11
                         ? 'участник'
                         : (members % 10 >= 2 && members % 10 <= 4 && (members % 100 < 12 || members % 100 > 14) ? 'участника' : 'участников');
                     const sender = row.last_message_mine ? 'Вы' : row.last_sender_name;
-                    const preview = offlineDisabled ? 'Только онлайн' : row.cache_cleared ? 'История не сохранена' : row.last_message
-                        ? (sender ? `${sender}: ${row.last_message}` : row.last_message)
-                        : (kind === 'event' ? `${members} ${memberWord}` : 'Нет сообщений');
+                    const preview = row.cache_cleared || !row.last_message
+                        ? (kind === 'event' ? `${members} ${memberWord}` : 'Нет сообщений')
+                        : (sender ? `${sender}: ${row.last_message}` : row.last_message);
                     return `
                         <div class="chats-thread-row">
-                            <button type="button" class="chats-row" data-chat-id="${this.escapeHtml(row.id)}"${offlineDisabled ? ' data-chat-offline-disabled' : ''}>
+                            <button type="button" class="chats-row" data-chat-id="${this.escapeHtml(row.id)}">
                                 <span class="chats-row-head">
                                     <strong>${this.escapeHtml(row.title)}</strong>
                                     <span class="chats-unread-badge hidden" data-chats-unread="thread"><span class="visually-hidden">Непрочитанных: </span><span data-chats-unread-value></span></span>
@@ -13937,10 +13980,31 @@
                     this.isChatThreadVisible(chatId) && isSameAccount();
                 try {
                     if (!this._chatCacheLoaded && userId) {
+                        const savedList = await useChatCache(['lists'], 'readonly', (tx) =>
+                            tx.objectStore('lists').get([userId, kind]), () => isCurrent() && canUseCache());
+                        if (!isCurrent()) return;
+                        let through = chatClearedThrough(savedList, chatId);
+                        if (through === Number.POSITIVE_INFINITY) {
+                            try {
+                                const rows = await apiFetchDirect(`/api/chats?kind=${encodeURIComponent(kind)}`, {
+                                    cache: 'no-store', timeoutMs: 6500,
+                                });
+                                const row = rows.find((item) => item.id === chatId);
+                                const lastId = Number(row?.last_message_id) || 0;
+                                await clearCachedChatHistory(userId, kind, chatId, lastId, canUseCache);
+                                through = lastId;
+                            } catch (_) {
+                                this._chatCacheLoaded = true;
+                                this.setChatThreadStatus('Нет связи с сервером. На устройстве пока нет сообщений из этого чата.');
+                                return;
+                            }
+                        }
+                        if (Number.isFinite(through) && through > this._chatLastId) this._chatLastId = through;
                         const saved = await useChatCache(['messages'], 'readonly', (tx) =>
                             tx.objectStore('messages').getAll(chatCacheRange(userId, chatId)), () => isCurrent() && canUseCache());
                         if (!isCurrent()) return;
-                        if (saved?.length && canUseCache()) this.appendChatMessages(saved);
+                        const visible = through ? (saved || []).filter((row) => row.id > through) : saved;
+                        if (visible?.length && canUseCache()) this.appendChatMessages(visible);
                         this._chatCacheLoaded = true;
                     }
                     const thread = { id: chatId, title: this._openChatTitle, kind };
@@ -14036,8 +14100,7 @@
                 });
                 document.getElementById('chatsLoginBtn')?.addEventListener('click', () => this.openAuthDialog('login'));
                 document.getElementById('chatsDeleteAction')?.addEventListener('click', () => this.confirmChatAction('delete'));
-                document.getElementById('chatsClearCacheAction')?.addEventListener('click', (event) =>
-                    this.confirmChatAction(event.currentTarget.dataset.cacheAction || 'clear'));
+                document.getElementById('chatsClearCacheAction')?.addEventListener('click', () => this.confirmChatAction('clear'));
                 document.querySelectorAll('#chatsActionsDialog form, #chatsCacheDialog form').forEach((form) => {
                     form.addEventListener('submit', (event) => {
                         event.preventDefault();

@@ -59,6 +59,7 @@ def test_personal_chat_is_reused_and_private(client):
     assert bob_list.json()[0]["last_message"] == "Пойдём на сектор?"
     assert bob_list.json()[0]["last_sender_name"] == "Алиса"
     assert bob_list.json()[0]["last_message_mine"] is False
+    assert bob_list.json()[0]["last_message_id"] == sent.json()["id"]
 
     alice_list = client.get("/api/chats", headers=alice.headers, params={"kind": "personal"})
     assert alice_list.json()[0]["last_sender_name"] == "Алиса"

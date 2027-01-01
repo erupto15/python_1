@@ -639,6 +639,7 @@ class ChatThreadRead(BaseModel):
     last_message: str = ""
     last_sender_name: str = ""
     last_message_mine: bool = False
+    last_message_id: int = 0
     last_at: Optional[datetime] = None
     member_count: int = 0
 

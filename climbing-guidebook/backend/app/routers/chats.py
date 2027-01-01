@@ -78,6 +78,7 @@ def _serialize_thread(
         last_message=_last_message_preview(last),
         last_sender_name=last_sender_name or "",
         last_message_mine=last is not None and last.user_id == viewer_id,
+        last_message_id=last.id if last else 0,
         last_at=last.created_at if last else thread.created_at,
         member_count=int(members),
     )
