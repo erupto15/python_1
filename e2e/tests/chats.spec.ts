@@ -26,7 +26,7 @@ test('main chat search finds a new account and opens its personal chat', async (
   const opens = recordRequests(page, '/api/chats/personal');
   await expect(page.getByText('Личных чатов пока нет')).toBeVisible();
   await page.getByRole('tab', { name: 'События' }).click();
-  const event = page.getByRole('button', { name: new RegExp(eventTitle) });
+  const event = page.locator('#chatsList [data-chat-id]').filter({ hasText: eventTitle });
   await expect(event).toBeVisible();
   expect(directoryLookups).toHaveLength(0);
 
@@ -77,4 +77,67 @@ test('a late account response cannot replace results for the current search', as
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await expect(page.getByRole('button', { name: /Новый аккаунт/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /Старый аккаунт/ })).toHaveCount(0);
+});
+
+test('incoming chats show counts and message previews until the recipient opens them', async ({ page }) => {
+  test.setTimeout(120_000);
+  const firstUnread = page.waitForResponse((response) =>
+    response.url().endsWith('/api/chats/unread') && response.ok());
+  const account = await openChats(page);
+  expect(await (await firstUnread).json()).toMatchObject({ personal: 0, event: 0 });
+  const senderName = 'Анна Уведомления';
+  const sender = await registerViaApi(uniqueEmail('sender'), PASSWORD, senderName);
+  const { id: personalId } = await api('/api/chats/personal', {
+    method: 'POST', token: sender.access_token, body: { user_id: account.user.id },
+  });
+  const { id: eventId } = await api('/api/chats/event', {
+    method: 'POST', token: sender.access_token, body: { title: 'Выезд на скалы' },
+  });
+  await api(`/api/chats/${eventId}/members`, {
+    method: 'POST', token: sender.access_token, body: { user_id: account.user.id },
+  });
+  const send = (id: string, body: string) => api(`/api/chats/${id}/messages`, {
+    method: 'POST', token: sender.access_token, body: { body },
+  });
+  const badge = (kind: string) => page.locator(`[data-chats-unread="${kind}"]`);
+  const row = (id: string) => page.locator(`#chatsList [data-chat-id="${id}"]`);
+  await navTo(page, 'catalog');
+  await send(personalId, 'Привет!');
+  await send(eventId, 'Встречаемся в субботу');
+  await expect(badge('all').locator('[data-chats-unread-value]')).toHaveText('2', { timeout: 25_000 });
+  await expect(page.locator('#chatNotice')).toHaveText(`${senderName}: Встречаемся в субботу`);
+
+  await navTo(page, 'chats');
+  await expect(badge('personal')).toHaveText(/1$/);
+  await expect(badge('event')).toHaveText(/1$/);
+  await expect(row(personalId).locator('.chats-preview')).toHaveText(`${senderName}: Привет!`);
+  await expect(row(personalId).locator('[data-chats-unread]')).toBeVisible();
+
+  const latest = 'Возьми <верёвку> на выезд';
+  await send(personalId, latest);
+  await expect(row(personalId).locator('.chats-preview')).toHaveText(`${senderName}: ${latest}`, { timeout: 20_000 });
+  await expect(row(personalId).locator('[data-chats-unread]')).toHaveText(/2$/);
+
+  await row(personalId).click();
+  await expect(page.locator('#chatsMessages')).toContainText(latest);
+  await expect(page.locator('#chatNotice')).toBeEmpty();
+  await expect(badge('personal')).toBeHidden();
+  await expect(badge('all')).toHaveText(/1$/);
+
+  await page.locator('#chatsMessageInput').fill('Хорошо!');
+  await page.locator('#chatsComposer').getByRole('button', { name: 'Отправить' }).click();
+  await expect(page.locator('#chatsMessages')).toContainText('Хорошо!');
+  await page.locator('#chatsThreadBack').click();
+  await expect(row(personalId).locator('.chats-preview')).toHaveText('Вы: Хорошо!');
+  await expect(row(personalId).locator('[data-chats-unread]')).toBeHidden();
+
+  await page.reload();
+  await expect(badge('all')).toHaveText(/1$/);
+  await navTo(page, 'chats');
+  await page.getByRole('tab', { name: /События/ }).click();
+  await expect(row(eventId).locator('.chats-preview')).toHaveText(`${senderName}: Встречаемся в субботу`);
+  await expect(row(eventId).locator('[data-chats-unread]')).toHaveText(/1$/);
+  await row(eventId).click();
+  await expect(page.locator('#chatsMessages')).toContainText('Встречаемся в субботу');
+  await expect(badge('all')).toBeHidden();
 });

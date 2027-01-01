@@ -396,6 +396,9 @@ class ChatMember(Base):
         String(36), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
     )
     joined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_read_message_id: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    # NULL means never deleted; 0 means the thread was deleted while still empty.
+    deleted_through_message_id: Mapped[int | None] = mapped_column(BigInteger)
 
 
 class ChatMessage(Base):

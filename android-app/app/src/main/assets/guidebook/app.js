@@ -431,6 +431,10 @@
             if (now < _guidebookSystemBackLockUntil) return true;
             _guidebookSystemBackLockUntil = now + 280;
 
+            if (window.app?.dismissChatActionDialog?.() || window.app?.cancelChatDeleteSelection?.()) {
+                return true;
+            }
+
             if (typeof window.closeTopTelegramOverlay === 'function' && window.closeTopTelegramOverlay()) {
                 return true;
             }
@@ -2804,6 +2808,128 @@
             }
         }
 
+        let chatCacheDb;
+
+        function openChatCache() {
+            if (!chatCacheDb) {
+                chatCacheDb = new Promise((resolve, reject) => {
+                    const request = indexedDB.open('6a9a-chat-cache', 1);
+                    let blocked = false;
+                    request.onupgradeneeded = () => {
+                        request.result.createObjectStore('lists', { keyPath: ['userId', 'kind'] });
+                        request.result.createObjectStore('messages', { keyPath: ['userId', 'threadId', 'id'] });
+                    };
+                    request.onerror = () => reject(request.error);
+                    request.onblocked = () => {
+                        blocked = true;
+                        reject(new Error('Chat cache blocked'));
+                    };
+                    request.onsuccess = () => {
+                        const db = request.result;
+                        if (blocked) {
+                            db.close();
+                            return;
+                        }
+                        db.onversionchange = () => {
+                            db.close();
+                            chatCacheDb = null;
+                        };
+                        resolve(db);
+                    };
+                }).catch((error) => {
+                    chatCacheDb = null;
+                    throw error;
+                });
+            }
+            return chatCacheDb;
+        }
+
+        function chatCacheAccount() {
+            const { accessToken, currentUser } = getAuthData();
+            return accessToken && currentUser && !currentUser.must_change_password ? currentUser.id : null;
+        }
+
+        function chatCacheRange(...prefix) {
+            return IDBKeyRange.bound(prefix, [...prefix, []], false, true);
+        }
+
+        function canUseChatCacheOnError(error) {
+            return !error?.status || error.status >= 500 || error.status === 429;
+        }
+
+        async function useChatCache(stores, mode, action, isCurrent = () => true) {
+            try {
+                const db = await openChatCache();
+                if (!isCurrent()) return null;
+                return await new Promise((resolve, reject) => {
+                    const tx = db.transaction(stores, mode);
+                    let request;
+                    tx.oncomplete = () => resolve(request ? (request.result ?? null) : true);
+                    tx.onabort = () => reject(tx.error);
+                    request = action(tx);
+                });
+            } catch (_) {
+                // Private browsing, unavailable storage or quota: the online chat still works.
+                return null;
+            }
+        }
+
+        function clearChatCache(userId) {
+            return useChatCache(['lists', 'messages'], 'readwrite', (tx) => {
+                tx.objectStore('lists').delete(chatCacheRange(userId));
+                tx.objectStore('messages').delete(chatCacheRange(userId));
+            });
+        }
+
+        function removeCachedChat(userId, kind, threadId, isCurrent, keepListEntry = false) {
+            return useChatCache(['lists', 'messages'], 'readwrite', (tx) => {
+                tx.objectStore('messages').delete(chatCacheRange(userId, threadId));
+                const lists = tx.objectStore('lists');
+                const request = lists.get([userId, kind]);
+                request.onsuccess = () => {
+                    if (request.result) lists.put({
+                        userId, kind,
+                        rows: keepListEntry ? request.result.rows.map((row) => row.id === threadId ? {
+                            ...row, last_at: null, last_message: '', last_sender_name: '', last_message_mine: false, cache_cleared: true,
+                        } : row) : request.result.rows.filter((row) => row.id !== threadId),
+                    });
+                };
+            }, isCurrent);
+        }
+
+        function saveChatHistory(userId, thread, afterId, rows, isCurrent) {
+            return useChatCache(['lists', 'messages'], 'readwrite', (tx) => {
+                const messages = tx.objectStore('messages');
+                const tail = messages.openCursor(chatCacheRange(userId, thread.id), 'prev');
+                tail.onsuccess = () => {
+                    // A failed earlier write must not leave a gap before the saved resume point.
+                    if (afterId > (tail.result?.value.id || 0)) return;
+                    rows.forEach((row) => messages.put({ ...row, userId, threadId: thread.id }));
+                };
+                const lists = tx.objectStore('lists');
+                const key = [userId, thread.kind];
+                const request = lists.get(key);
+                request.onsuccess = () => {
+                    const saved = request.result?.rows || [];
+                    const existing = saved.find((row) => row.id === thread.id);
+                    const last = rows[rows.length - 1];
+                    if (existing && (!last || Date.parse(existing.last_at) > Date.parse(last.created_at))) return;
+                    const kinds = new Set((last?.attachments || []).map((file) => file.media_kind));
+                    const label = kinds.size > 1 ? 'Вложение' : kinds.has('image') ? 'Фото' : kinds.has('video') ? 'Видео' : '';
+                    const updated = {
+                        ...thread, ...existing,
+                        title: thread.title,
+                        last_at: last?.created_at || null,
+                        last_message: last?.body || label,
+                        last_sender_name: last?.display_name || '',
+                        last_message_mine: last?.mine || false,
+                        cache_cleared: false,
+                    };
+                    lists.put({ userId, kind: thread.kind, rows: [updated, ...saved.filter((row) => row !== existing)] });
+                };
+            }, isCurrent);
+        }
+
         /** Текст ошибки из тела ответа FastAPI (`detail` строка, массив валидации или объект). */
         function formatApiErrorDetail(detail) {
             if (detail == null) return '';
@@ -3132,7 +3258,7 @@
                     const fromDetail = formatApiErrorDetail(errBody?.detail);
                     msg = (fromDetail && fromDetail.trim()) || errBody?.message || msg;
                 } catch {}
-                throw new Error(msg);
+                throw Object.assign(new Error(msg), { status: res.status });
             }
             if (res.status === 204) return null;
             const text = await res.text();
@@ -6432,7 +6558,9 @@
             }
 
             clearAuthSession() {
+                const oldUserId = this.getCurrentUser()?.id;
                 saveAuthData({ accessToken: null, currentUser: null });
+                if (oldUserId) void clearChatCache(oldUserId);
                 this.auth = getAuthData();
                 this._ascentSummary = null;
                 if (this._authNewPasswordForced) {
@@ -6627,6 +6755,7 @@
                 this.auth = getAuthData();
                 const loggedIn = this.isLoggedIn();
                 document.documentElement.classList.toggle('is-logged-in', loggedIn);
+                this.syncChatUnreadPolling();
                 window.syncOpenProfileButtonVisibility?.({ loggedIn });
                 if (document.getElementById('profile')?.classList.contains('active')) {
                     void this.renderProfileTab();
@@ -13320,6 +13449,7 @@
                 document.documentElement.classList.remove('app-shell-global-search-open');
                 this.showChatsList();
                 void this.renderChatsTab();
+                void this.refreshChatUnread();
                 if (typeof window.syncMainTabChrome === 'function') window.syncMainTabChrome();
                 if (typeof window.syncTelegramMiniAppUi === 'function') {
                     window.syncTelegramMiniAppUi();
@@ -13327,10 +13457,130 @@
             }
 
             stopChatsPolling() {
+                this._chatMessagesRequest = null;
                 if (this._chatsPoll) {
                     clearInterval(this._chatsPoll);
                     this._chatsPoll = null;
                 }
+            }
+
+            syncChatUnreadPolling() {
+                const userId = chatCacheAccount();
+                if (userId !== this._chatUnreadUserId) {
+                    if (this._chatUnreadUserId && userId) void clearChatCache(this._chatUnreadUserId);
+                    this._chatCacheSession = Symbol();
+                    this.dismissChatActionDialog();
+                    this.cancelChatDeleteSelection();
+                    const cacheStatus = document.getElementById('chatsCacheStatus');
+                    if (cacheStatus) cacheStatus.textContent = '';
+                    this._chatUnreadUserId = userId;
+                    this._chatUnreadRequest = null;
+                    this._chatUnread = null;
+                    this._chatListUnreadSnapshot = null;
+                    this._chatListOffline = false;
+                    this._chatsListRequest = null;
+                    this.stopChatsPolling();
+                    this._chatNoticeMessageId = null;
+                    this.clearChatNotice();
+                    const list = document.getElementById('chatsList');
+                    const messages = document.getElementById('chatsMessages');
+                    if (list) list.textContent = '';
+                    if (messages) messages.textContent = '';
+                    this.renderChatUnreadBadges();
+                }
+                if (!userId || document.hidden) {
+                    clearInterval(this._chatUnreadPoll);
+                    this._chatUnreadPoll = null;
+                    this._chatUnreadRequest = null;
+                    this.clearChatNotice();
+                } else if (!this._chatUnreadPoll) {
+                    void this.refreshChatUnread();
+                    this._chatUnreadPoll = setInterval(() => { void this.refreshChatUnread(); }, 12000);
+                }
+            }
+
+            async refreshChatUnread(force = false) {
+                const userId = this._chatUnreadUserId;
+                if (!userId || document.hidden || (this._chatUnreadRequest && !force)) return;
+                const request = this._chatUnreadRequest = Symbol();
+                try {
+                    const snapshot = await apiFetchDirect('/api/chats/unread', {
+                        cache: 'no-store',
+                        timeoutMs: 10000,
+                    });
+                    if (this._chatUnreadRequest !== request || this.getCurrentUser()?.id !== userId || document.hidden) return;
+                    const previous = this._chatListUnreadSnapshot;
+                    const entries = Object.entries(snapshot.threads);
+                    const listNeedsRefresh = previous
+                        ? entries.length !== Object.keys(previous).length || entries.some(([id, count]) => count !== previous[id])
+                        : entries.length > 0;
+                    this._chatUnread = snapshot;
+                    this.renderChatUnreadBadges();
+                    this.updateChatNotice(snapshot);
+                    if ((listNeedsRefresh || this._chatListOffline) && this.isChatListVisible()) {
+                        void this.renderChatsTab({ quiet: true });
+                    }
+                } catch (_) {
+                    // Keep the last known badges on a transient connection error.
+                } finally {
+                    if (this._chatUnreadRequest === request) this._chatUnreadRequest = null;
+                }
+            }
+
+            clearChatNotice() {
+                clearTimeout(this._chatNoticeTimer);
+                this._chatNoticeThreadId = null;
+                const notice = document.getElementById('chatNotice');
+                if (notice) notice.textContent = '';
+            }
+
+            updateChatNotice({ latest, threads }) {
+                if (this._chatNoticeThreadId && !threads[this._chatNoticeThreadId]) this.clearChatNotice();
+                const seenId = this._chatNoticeMessageId;
+                const messageId = latest?.message_id || 0;
+                this._chatNoticeMessageId = Math.max(seenId || 0, messageId);
+                if (!latest || seenId == null || messageId <= seenId || this.isChatThreadVisible(latest.thread_id)) return;
+                const notice = document.getElementById('chatNotice');
+                if (!notice) return;
+                this.clearChatNotice();
+                const card = document.createElement('p');
+                const text = document.createElement('span');
+                const sender = document.createElement('strong');
+                sender.textContent = `${latest.sender_name}: `;
+                text.append(sender, latest.text);
+                card.appendChild(text);
+                notice.appendChild(card);
+                this._chatNoticeThreadId = latest.thread_id;
+                this._chatNoticeTimer = setTimeout(() => this.clearChatNotice(), 6000);
+            }
+
+            renderChatUnreadBadges() {
+                const { personal = 0, event = 0, threads = {} } = this._chatUnread || {};
+                document.querySelectorAll('[data-chats-unread]').forEach((badge) => {
+                    const kind = badge.dataset.chatsUnread;
+                    const row = kind === 'thread' ? badge.closest('[data-chat-id]') : null;
+                    const count = kind === 'all' ? personal + event
+                        : kind === 'personal' ? personal
+                        : kind === 'event' ? event
+                        : (threads[row?.dataset.chatId] || 0);
+                    badge.classList.toggle('hidden', count === 0);
+                    badge.title = count ? `Непрочитанных сообщений: ${count}` : '';
+                    const value = badge.querySelector('[data-chats-unread-value]');
+                    if (value) value.textContent = count > 99 ? '99+' : String(count);
+                    row?.classList.toggle('has-unread', count > 0);
+                });
+            }
+
+            isChatListVisible() {
+                return document.getElementById('chats')?.classList.contains('active') &&
+                    !document.getElementById('chatsMainBlock')?.classList.contains('hidden');
+            }
+
+            isChatThreadVisible(chatId) {
+                return !!chatId && chatId === this._openChatId && !document.hidden &&
+                    this.isLoggedIn() && this.getCurrentUser()?.id === this._chatUnreadUserId &&
+                    document.getElementById('chats')?.classList.contains('active') &&
+                    !document.getElementById('chatsThread')?.classList.contains('hidden');
             }
 
             syncChatsChrome() {
@@ -13345,66 +13595,230 @@
 
             showChatsList() {
                 this.stopChatsPolling();
+                this.cancelChatDeleteSelection();
                 this._openChatId = null;
                 this.closeChatEmojiPicker();
                 this.clearChatAttachDraft();
                 document.getElementById('chatsThread')?.classList.add('hidden');
                 document.getElementById('chatsCreatePanel')?.classList.add('hidden');
                 const guest = !this.isLoggedIn();
+                const cacheStatus = document.getElementById('chatsCacheStatus');
+                if (cacheStatus) cacheStatus.textContent = '';
                 document.getElementById('chatsGuestBlock')?.classList.toggle('hidden', !guest);
                 document.getElementById('chatsMainBlock')?.classList.toggle('hidden', guest);
                 document.getElementById('chatsCreateBtn')?.classList.toggle('hidden', guest);
+                document.getElementById('chatsClearCacheBtn')?.classList.toggle('hidden', !chatCacheAccount());
                 this.syncChatsChrome();
             }
 
-            async renderChatsTab() {
+            dismissChatActionDialog() {
+                const dialog = document.querySelector('#chatsCacheDialog[open], #chatsActionsDialog[open]');
+                if (!dialog) return false;
+                if (typeof dialog.close === 'function') dialog.close();
+                else dialog.removeAttribute('open');
+                return true;
+            }
+
+            showChatActionDialog(id) {
+                const dialog = document.getElementById(id);
+                if (!dialog || dialog.hasAttribute('open')) return;
+                if (typeof dialog.showModal === 'function') dialog.showModal();
+                else {
+                    dialog.setAttribute('open', '');
+                    dialog.querySelector('[autofocus]')?.focus();
+                }
+            }
+
+            cancelChatDeleteSelection() {
+                const wasSelecting = this._selectChatToDelete;
+                this._selectChatToDelete = false;
+                document.getElementById('chatsDeleteMode')?.classList.add('hidden');
+                return !!wasSelecting;
+            }
+
+            openChatActions(row = null) {
+                const userId = chatCacheAccount();
+                if (!userId || this._clearingChatCacheFor) return;
+                const target = {
+                    userId,
+                    chatId: row?.dataset.chatId || null,
+                    kind: this._chatsKind || 'personal',
+                    title: row?.querySelector('strong')?.textContent || '',
+                };
+                if (this._selectChatToDelete && row) {
+                    this.cancelChatDeleteSelection();
+                    this.confirmChatAction('delete', target);
+                    return;
+                }
+                this._chatActionTarget = target;
+                document.getElementById('chatsActionsDialogTitle').textContent = target.title || 'Управление чатами';
+                this.showChatActionDialog('chatsActionsDialog');
+            }
+
+            confirmChatAction(action, target = this._chatActionTarget) {
+                if (!target || target.userId !== chatCacheAccount() || this._clearingChatCacheFor) return;
+                this.dismissChatActionDialog();
+                if (action === 'delete' && !target.chatId) {
+                    this._selectChatToDelete = true;
+                    document.getElementById('chatsDeleteMode')?.classList.remove('hidden');
+                    document.querySelector('#chatsList [data-chat-id]')?.focus();
+                    return;
+                }
+                const deleting = action === 'delete';
+                const title = document.getElementById('chatsCacheDialogTitle');
+                const description = document.getElementById('chatsCacheDialogDescription');
+                const confirm = document.getElementById('chatsConfirmClearCacheBtn');
+                title.textContent = deleting ? `Удалить чат «${target.title}»?` : 'Очистить кэш сообщений?';
+                description.textContent = deleting
+                    ? 'Чат и его сохранённая копия будут удалены у вас. У других участников переписка останется. Если кто-то напишет снова, чат появится с новой историей.'
+                    : `${target.chatId ? 'Сохранённые сообщения этого чата' : 'Все сохранённые переписки'} будут удалены только с этого устройства. На сервере сообщения останутся.`;
+                confirm.textContent = deleting ? 'Удалить' : 'Очистить';
+                this._confirmedChatAction = { action, target };
+                this.showChatActionDialog('chatsCacheDialog');
+            }
+
+            async applyChatAction(action, { userId, chatId, kind }) {
+                if (!userId || userId !== chatCacheAccount() || this._clearingChatCacheFor) return;
+                this._clearingChatCacheFor = userId;
+                const session = this._chatCacheSession = Symbol();
+                const isCurrent = () => session === this._chatCacheSession && userId === chatCacheAccount();
+                const deleting = action === 'delete';
+                const button = document.getElementById('chatsClearCacheBtn');
+                const status = document.getElementById('chatsCacheStatus');
+                if (button) button.disabled = true;
+                if (status) status.textContent = deleting ? 'Удаление чата…' : 'Очистка кэша…';
+                try {
+                    if (deleting) {
+                        await apiFetchDirect(`/api/chats/${encodeURIComponent(chatId)}`, { method: 'DELETE', timeoutMs: 12000 });
+                        if (isCurrent()) {
+                            this._chatsListRequest = null;
+                            this._chatsListPending = null;
+                        }
+                    }
+                    const cleared = chatId ? await removeCachedChat(userId, kind, chatId, undefined, !deleting)
+                        : await clearChatCache(userId);
+                    if (!isCurrent()) return;
+                    if (status) status.textContent = deleting
+                        ? (cleared ? 'Чат удалён.' : 'Чат удалён. Не удалось очистить его копию на устройстве.')
+                        : cleared
+                        ? 'Кэш сообщений очищен.'
+                        : 'Не удалось очистить кэш сообщений. Попробуйте ещё раз.';
+                    const row = chatId ? document.querySelector(`#chatsList [data-chat-id="${CSS.escape(chatId)}"]`) : null;
+                    if (deleting) {
+                        row?.closest('.chats-thread-row')?.remove();
+                        if (this._openChatId === chatId && this.isChatThreadVisible(chatId)) this.showChatsList();
+                        if (this.isChatListVisible()) void this.renderChatsTab({ quiet: true });
+                        void this.refreshChatUnread(true);
+                    } else if (cleared && this._chatListOffline && chatId) {
+                        const preview = row?.querySelector('.chats-preview');
+                        if (preview) preview.textContent = 'История не сохранена';
+                    } else if (cleared && !chatId && this._chatListOffline && this.isChatListVisible()) {
+                        const list = document.getElementById('chatsList');
+                        if (list) {
+                            const note = document.createElement('p');
+                            note.className = 'chats-empty';
+                            note.textContent = 'На устройстве нет сохранённых чатов.';
+                            list.textContent = '';
+                            list.appendChild(note);
+                        }
+                    }
+                } catch (error) {
+                    if (isCurrent() && status) status.textContent = error?.status
+                        ? (error.message || 'Не удалось удалить чат.')
+                        : 'Не удалось удалить чат. Проверьте подключение и попробуйте ещё раз.';
+                } finally {
+                    this._clearingChatCacheFor = null;
+                    if (button) button.disabled = false;
+                }
+            }
+
+            async renderChatsTab({ quiet = false } = {}) {
+                if (quiet && (this._chatsSearchTimer || this._chatsListPending)) return;
                 clearTimeout(this._chatsSearchTimer);
+                this._chatsSearchTimer = null;
                 if (!this.isLoggedIn()) {
                     this.showChatsList();
                     return;
                 }
+                const userId = chatCacheAccount();
                 const kind = this._chatsKind || 'personal';
                 const search = document.getElementById('chatsSearch');
                 const q = (search?.value || '').trim();
                 const list = document.getElementById('chatsList');
                 if (!list) return;
-                list.innerHTML = `<p class="chats-search-note" role="status">${q ? 'Поиск…' : 'Загрузка чатов…'}</p>`;
+                if (!quiet) list.innerHTML = `<p class="chats-search-note" role="status">${q ? 'Поиск…' : 'Загрузка чатов…'}</p>`;
                 const request = this._chatsListRequest = Symbol();
+                this._chatsListPending = request;
+                const unreadSnapshot = this._chatUnread?.threads || null;
                 const term = encodeURIComponent(q);
+                const isCurrent = () => request === this._chatsListRequest && (search?.value || '').trim() === q &&
+                    this.isChatListVisible() && this.isLoggedIn() && chatCacheAccount() === userId;
+                const cacheSession = this._chatCacheSession;
+                const canUseCache = () => isCurrent() && cacheSession === this._chatCacheSession &&
+                    this._clearingChatCacheFor !== userId;
                 const [chats, people] = await Promise.allSettled([
-                    apiFetchDirect(`/api/chats?kind=${encodeURIComponent(kind)}&q=${term}`),
-                    q ? apiFetchDirect(`/api/chats/people?q=${term}`) : [],
+                    apiFetchDirect(`/api/chats?kind=${encodeURIComponent(kind)}&q=${term}`, { cache: 'no-store', timeoutMs: 6500 }),
+                    q ? apiFetchDirect(`/api/chats/people?q=${term}`, { timeoutMs: 6500 }) : [],
                 ]);
-                if (request !== this._chatsListRequest || (search?.value || '').trim() !== q ||
-                    !this.isLoggedIn() || !document.getElementById('chats')?.classList.contains('active') ||
-                    document.getElementById('chatsMainBlock')?.classList.contains('hidden')) return;
+                if (this._chatsListPending === request) this._chatsListPending = null;
+                if (!isCurrent()) return;
 
-                const chatRows = chats.status === 'fulfilled' ? chats.value : [];
+                let chatRows = chats.status === 'fulfilled' ? chats.value : [];
+                let fromCache = false;
+                if (chats.status === 'fulfilled' && userId && !q) {
+                    void useChatCache(['lists'], 'readwrite', (tx) =>
+                        tx.objectStore('lists').put({ userId, kind, rows: chatRows }), canUseCache);
+                } else if (chats.status === 'rejected' && userId && canUseChatCacheOnError(chats.reason)) {
+                    const saved = await useChatCache(['lists'], 'readonly', (tx) =>
+                        tx.objectStore('lists').get([userId, kind]), canUseCache);
+                    if (!isCurrent()) return;
+                    if (saved && canUseCache()) {
+                        fromCache = true;
+                        const termLower = q.toLowerCase();
+                        chatRows = saved.rows.filter((row) => row.title.toLowerCase().includes(termLower) ||
+                            (row.last_message || '').toLowerCase().includes(termLower));
+                    }
+                }
+                if (quiet && !fromCache && (chats.status === 'rejected' || people.status === 'rejected')) return;
+
                 const peopleRows = people.status === 'fulfilled' ? people.value : [];
+                const trashIcon = document.querySelector('#chatsClearCacheBtn svg')?.outerHTML || '&#128465;';
                 const chatResults = chatRows.map((row) => {
                     const members = Number(row.member_count) || 1;
                     const memberWord = members % 10 === 1 && members % 100 !== 11
                         ? 'участник'
                         : (members % 10 >= 2 && members % 10 <= 4 && (members % 100 < 12 || members % 100 > 14) ? 'участника' : 'участников');
-                    const preview = row.last_message || (kind === 'event' ? `${members} ${memberWord}` : 'Нет сообщений');
+                    const sender = row.last_message_mine ? 'Вы' : row.last_sender_name;
+                    const preview = row.cache_cleared ? 'История не сохранена' : row.last_message
+                        ? (sender ? `${sender}: ${row.last_message}` : row.last_message)
+                        : (kind === 'event' ? `${members} ${memberWord}` : 'Нет сообщений');
                     return `
-                        <button type="button" class="chats-row" data-chat-id="${this.escapeHtml(row.id)}">
-                            <strong>${this.escapeHtml(row.title)}</strong>
-                            <span>${this.escapeHtml(preview)}</span>
-                        </button>`;
+                        <div class="chats-thread-row">
+                            <button type="button" class="chats-row" data-chat-id="${this.escapeHtml(row.id)}">
+                                <span class="chats-row-head">
+                                    <strong>${this.escapeHtml(row.title)}</strong>
+                                    <span class="chats-unread-badge hidden" data-chats-unread="thread"><span class="visually-hidden">Непрочитанных: </span><span data-chats-unread-value></span></span>
+                                </span>
+                                <span class="chats-preview">${this.escapeHtml(preview)}</span>
+                            </button>
+                            <button type="button" class="chats-trash-btn" data-chat-actions="${this.escapeHtml(row.id)}" aria-label="Действия: ${this.escapeHtml(row.title)}" title="Действия с чатом" aria-haspopup="dialog">${trashIcon}</button>
+                        </div>`;
                 }).join('');
                 const peopleResults = peopleRows.map((row) => `
                     <button type="button" class="chats-row" data-person-id="${this.escapeHtml(row.id)}">
                         <strong>${this.escapeHtml(row.display_name)}</strong>
-                        <span>Открыть личный чат</span>
+                        <span class="chats-preview">Открыть личный чат</span>
                     </button>`).join('');
                 const notes = [
-                    chats.status === 'rejected' ? 'Не удалось загрузить чаты' : '',
-                    people.status === 'rejected' ? 'Не удалось найти аккаунты. Попробуйте ещё раз.' : '',
+                    fromCache ? 'Нет связи с сервером. Показаны сохранённые чаты.' :
+                        (chats.status === 'rejected' ? 'Не удалось загрузить чаты' : ''),
+                    people.status === 'rejected' ? (fromCache ? 'Поиск аккаунтов требует подключения.' :
+                        'Не удалось найти аккаунты. Попробуйте ещё раз.') : '',
                 ].filter(Boolean);
                 if (!chatResults && !peopleResults && !notes.length) {
                     notes.push(q ? 'Ничего не найдено' : (kind === 'event' ? 'Чатов событий пока нет' : 'Личных чатов пока нет'));
                 }
+                const focusedRow = quiet && list.contains(document.activeElement) ? document.activeElement?.dataset : null;
                 list.innerHTML = [
                     peopleResults ? '<h3 class="chats-result-heading">Аккаунты</h3>' : '',
                     peopleResults,
@@ -13412,6 +13826,14 @@
                     chatResults,
                     ...notes.map((note) => `<p class="${chatResults || peopleResults ? 'chats-search-note' : 'chats-empty'}">${note}</p>`),
                 ].join('');
+                if (focusedRow) {
+                    if (focusedRow.chatId) list.querySelector(`[data-chat-id="${CSS.escape(focusedRow.chatId)}"]`)?.focus({ preventScroll: true });
+                    if (focusedRow.personId) list.querySelector(`[data-person-id="${CSS.escape(focusedRow.personId)}"]`)?.focus({ preventScroll: true });
+                    if (focusedRow.chatActions) list.querySelector(`[data-chat-actions="${CSS.escape(focusedRow.chatActions)}"]`)?.focus({ preventScroll: true });
+                }
+                if (chats.status === 'fulfilled') this._chatListUnreadSnapshot = unreadSnapshot;
+                this._chatListOffline = chats.status === 'rejected' && canUseChatCacheOnError(chats.reason);
+                this.renderChatUnreadBadges();
             }
 
             setChatsKind(kind) {
@@ -13425,9 +13847,14 @@
 
             async openChatThread(chatId, title, kind) {
                 document.getElementById('chatsSearch')?.blur();
+                if (this._chatNoticeThreadId === chatId) this.clearChatNotice();
+                this.stopChatsPolling();
                 this._openChatId = chatId;
                 this._openChatKind = kind;
+                this._openChatTitle = title || 'Чат';
                 this._chatLastId = 0;
+                this._chatAcknowledgedId = 0;
+                this._chatCacheLoaded = false;
                 this.clearChatAttachDraft();
                 document.getElementById('chatsMainBlock')?.classList.add('hidden');
                 document.getElementById('chatsCreatePanel')?.classList.add('hidden');
@@ -13438,29 +13865,104 @@
                 document.getElementById('chatsAddMemberBtn')?.classList.toggle('hidden', kind !== 'event');
                 const box = document.getElementById('chatsMessages');
                 if (box) box.innerHTML = '';
-                await this.loadChatMessages(true);
-                this.stopChatsPolling();
-                this._chatsPoll = setInterval(() => { void this.loadChatMessages(false); }, 4000);
+                this.setChatThreadStatus('');
+                this._chatsPoll = setInterval(() => { void this.loadChatMessages(); }, 4000);
+                await this.loadChatMessages();
             }
 
-            async loadChatMessages(reset) {
-                if (!this._openChatId) return;
-                const after = reset ? 0 : (this._chatLastId || 0);
+            setChatThreadStatus(message) {
+                const status = document.getElementById('chatsThreadStatus');
+                if (!status || status.textContent === message) return;
+                status.textContent = message;
+                status.classList.toggle('hidden', !message);
+            }
+
+            appendChatMessages(rows) {
+                const box = document.getElementById('chatsMessages');
+                if (!box || !rows.length) return;
+                const fragment = document.createDocumentFragment();
+                for (const msg of rows) {
+                    if (msg.id <= this._chatLastId) continue;
+                    const bubble = document.createElement('div');
+                    bubble.className = 'chats-bubble' + (msg.mine ? ' mine' : '');
+                    bubble.innerHTML = `<small>${this.escapeHtml(msg.display_name)}</small>${this.escapeHtml(msg.body)}${this.renderChatMessageAttachments(msg.attachments)}`;
+                    fragment.appendChild(bubble);
+                    this._chatLastId = msg.id;
+                }
+                box.appendChild(fragment);
+                box.scrollTop = box.scrollHeight;
+            }
+
+            async loadChatMessages() {
+                const chatId = this._openChatId;
+                if (!this.isChatThreadVisible(chatId) || this._chatMessagesRequest) return;
+                const userId = chatCacheAccount();
+                const request = this._chatMessagesRequest = Symbol();
+                const session = this._chatCacheSession;
+                const kind = this._openChatKind;
+                const isSameAccount = () => session === this._chatCacheSession && chatCacheAccount() === userId;
+                const canUseCache = () => isSameAccount() && this._clearingChatCacheFor !== userId;
+                const isCurrent = () => request === this._chatMessagesRequest &&
+                    this.isChatThreadVisible(chatId) && isSameAccount();
                 try {
-                    const rows = await apiFetchDirect(`/api/chats/${encodeURIComponent(this._openChatId)}/messages?after_id=${after}`);
-                    const box = document.getElementById('chatsMessages');
-                    if (!box || !rows.length) return;
-                    if (reset) box.innerHTML = '';
-                    rows.forEach((msg) => {
-                        this._chatLastId = Math.max(this._chatLastId || 0, msg.id);
-                        const bubble = document.createElement('div');
-                        bubble.className = 'chats-bubble' + (msg.mine ? ' mine' : '');
-                        bubble.innerHTML = `<small>${this.escapeHtml(msg.display_name)}</small>${this.escapeHtml(msg.body)}${this.renderChatMessageAttachments(msg.attachments)}`;
-                        box.appendChild(bubble);
+                    if (!this._chatCacheLoaded && userId) {
+                        const saved = await useChatCache(['messages'], 'readonly', (tx) =>
+                            tx.objectStore('messages').getAll(chatCacheRange(userId, chatId)), () => isCurrent() && canUseCache());
+                        if (!isCurrent()) return;
+                        if (saved?.length && canUseCache()) this.appendChatMessages(saved);
+                        this._chatCacheLoaded = true;
+                    }
+                    const thread = { id: chatId, title: this._openChatTitle, kind };
+                    const afterId = this._chatLastId;
+                    const rows = await apiFetchDirect(`/api/chats/${encodeURIComponent(chatId)}/messages?after_id=${afterId}`, {
+                        cache: 'no-store', timeoutMs: 6500,
                     });
-                    box.scrollTop = box.scrollHeight;
+                    if (userId && isSameAccount() && (rows.length || !afterId)) {
+                        void saveChatHistory(userId, thread, afterId, rows, canUseCache);
+                    }
+                    if (!isCurrent()) return;
+                    this.setChatThreadStatus('');
+                    this.appendChatMessages(rows);
+                    await this.acknowledgeChatMessages(chatId, request);
                 } catch (err) {
-                    this.showToast(err.message || 'Не удалось загрузить сообщения', true);
+                    if (isCurrent()) {
+                        const useCache = canUseChatCacheOnError(err);
+                        if (!useCache) {
+                            const box = document.getElementById('chatsMessages');
+                            if (box) box.textContent = '';
+                            this._chatLastId = 0;
+                            if (err.status === 401) {
+                                this.clearAuthSession();
+                                return;
+                            }
+                            if (userId && (err.status === 403 || err.status === 404)) {
+                                void removeCachedChat(userId, kind, chatId, isSameAccount);
+                            }
+                        }
+                        this.setChatThreadStatus(useCache && this._chatLastId
+                            ? 'Нет связи с сервером. Показаны сохранённые сообщения; для вложений может потребоваться интернет.'
+                            : (useCache ? 'Нет связи с сервером. На устройстве пока нет сообщений из этого чата.'
+                                : (err.message || 'Не удалось загрузить сообщения')));
+                    }
+                } finally {
+                    if (request === this._chatMessagesRequest) this._chatMessagesRequest = null;
+                }
+            }
+
+            async acknowledgeChatMessages(chatId, request) {
+                const messageId = this._chatLastId;
+                if (messageId <= this._chatAcknowledgedId) return;
+                try {
+                    await apiFetchDirect(`/api/chats/${encodeURIComponent(chatId)}/read`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ message_id: messageId }),
+                        timeoutMs: 8000,
+                    });
+                    if (request === this._chatMessagesRequest) this._chatAcknowledgedId = messageId;
+                    void this.refreshChatUnread(true);
+                } catch (_) {
+                    // Retry the read receipt on the next visible-thread poll.
                 }
             }
 
@@ -13487,7 +13989,38 @@
             }
 
             setupChatsUi() {
+                document.addEventListener('visibilitychange', () => {
+                    this.syncChatUnreadPolling();
+                    if (!document.hidden) void this.loadChatMessages();
+                });
+                window.addEventListener('online', () => {
+                    void this.refreshChatUnread();
+                    if (this.isChatListVisible()) void this.renderChatsTab();
+                    else void this.loadChatMessages();
+                });
+                window.addEventListener('storage', (event) => {
+                    if (event.key === AUTH_STORAGE_KEY && this._chatUnreadUserId !== chatCacheAccount()) {
+                        this.renderAuthUI();
+                    }
+                });
                 document.getElementById('chatsLoginBtn')?.addEventListener('click', () => this.openAuthDialog('login'));
+                document.getElementById('chatsClearCacheBtn')?.addEventListener('click', () => this.openChatActions());
+                document.getElementById('chatsDeleteAction')?.addEventListener('click', () => this.confirmChatAction('delete'));
+                document.getElementById('chatsClearCacheAction')?.addEventListener('click', () => this.confirmChatAction('clear'));
+                document.getElementById('chatsCancelDeleteMode')?.addEventListener('click', () => this.cancelChatDeleteSelection());
+                document.querySelectorAll('#chatsActionsDialog form, #chatsCacheDialog form').forEach((form) => {
+                    form.addEventListener('submit', (event) => {
+                        event.preventDefault();
+                        this.dismissChatActionDialog();
+                    });
+                });
+                document.getElementById('chatsConfirmClearCacheBtn')?.addEventListener('click', () => {
+                    const confirmed = this._confirmedChatAction;
+                    if (!confirmed || !document.getElementById('chatsCacheDialog')?.hasAttribute('open')) return;
+                    this._confirmedChatAction = null;
+                    this.dismissChatActionDialog();
+                    void this.applyChatAction(confirmed.action, confirmed.target);
+                });
                 document.getElementById('chatsCreateBtn')?.addEventListener('click', () => {
                     if (!this.requireLoginForAction()) return;
                     this._chatAddMode = false;
@@ -13530,8 +14063,18 @@
                     this._chatsSearchTimer = setTimeout(() => { void this.renderChatsTab(); }, 200);
                 });
                 document.getElementById('chatsList')?.addEventListener('click', (e) => {
+                    const actions = e.target.closest('[data-chat-actions]');
+                    if (actions) {
+                        const row = actions.closest('.chats-thread-row')?.querySelector('[data-chat-id]');
+                        if (row) this.openChatActions(row);
+                        return;
+                    }
                     const row = e.target.closest('[data-chat-id], [data-person-id]');
                     if (!row) return;
+                    if (this._selectChatToDelete) {
+                        if (row.dataset.chatId) this.openChatActions(row);
+                        return;
+                    }
                     const title = row.querySelector('strong')?.textContent || 'Чат';
                     if (row.dataset.personId) {
                         void this.startPersonalChat(row.dataset.personId, title);
@@ -13926,7 +14469,7 @@
                     if (input) input.value = '';
                     this.closeChatEmojiPicker();
                     this.clearChatAttachDraft();
-                    await this.loadChatMessages(false);
+                    await this.loadChatMessages();
                 } catch (err) {
                     this.showToast(err.message || 'Не удалось отправить', true);
                 }

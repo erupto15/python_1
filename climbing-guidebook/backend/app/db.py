@@ -1,6 +1,6 @@
 from collections.abc import Generator
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import settings
@@ -42,8 +42,57 @@ def get_db() -> Generator[Session, None, None]:
         db.close()
 
 
+def _ensure_chat_read_marker() -> None:
+    with engine.begin() as conn:
+        def has_marker() -> bool:
+            return any(column["name"] == "last_read_message_id" for column in inspect(conn).get_columns("chat_members"))
+
+        if has_marker():
+            return
+        # Serialize first-time migrations and keep the ALTER and backfill in one transaction.
+        if conn.dialect.name == "sqlite":
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
+        else:
+            conn.exec_driver_sql("LOCK TABLE chat_members IN ACCESS EXCLUSIVE MODE")
+        if has_marker():
+            return
+
+        conn.exec_driver_sql("ALTER TABLE chat_members ADD COLUMN last_read_message_id BIGINT NOT NULL DEFAULT 0")
+        conn.exec_driver_sql(
+            """
+            UPDATE chat_members
+            SET last_read_message_id = COALESCE((
+                SELECT MAX(chat_messages.id)
+                FROM chat_messages
+                WHERE chat_messages.thread_id = chat_members.thread_id
+            ), 0)
+            """
+        )
+
+
+def _ensure_chat_deletion_marker() -> None:
+    with engine.begin() as conn:
+        def has_marker() -> bool:
+            return any(
+                column["name"] == "deleted_through_message_id" for column in inspect(conn).get_columns("chat_members")
+            )
+
+        if has_marker():
+            return
+        if conn.dialect.name == "sqlite":
+            # Recheck under the write lock in case another worker just migrated.
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
+            if has_marker():
+                return
+            conn.exec_driver_sql("ALTER TABLE chat_members ADD COLUMN deleted_through_message_id BIGINT")
+        else:
+            conn.exec_driver_sql("ALTER TABLE chat_members ADD COLUMN IF NOT EXISTS deleted_through_message_id BIGINT")
+
+
 def ensure_optional_columns() -> None:
-    """Lightweight runtime migration for optional metadata columns."""
+    """Apply lightweight runtime migrations to existing databases."""
+    _ensure_chat_read_marker()
+    _ensure_chat_deletion_marker()
     dialect = engine.dialect.name
     if dialect == "postgresql":
         statements = [

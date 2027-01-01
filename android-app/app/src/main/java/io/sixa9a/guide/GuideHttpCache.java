@@ -11,19 +11,58 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Locale;
 
-/** Дисковый кэш GET-ответов guide-хоста для офлайн WebView. */
+/** Дисковый кэш публичных ресурсов для офлайн WebView. */
 public final class GuideHttpCache {
 
     private static final String TAG = "GuideHttpCache";
     private static final int MAX_ENTRY_BYTES = 20 * 1024 * 1024;
 
     private final File dir;
+    private final File legacyDir;
 
     public GuideHttpCache(Context context) {
-        dir = new File(context.getCacheDir(), "guide_http");
-        if (!dir.exists() && !dir.mkdirs()) {
+        dir = new File(context.getCacheDir(), "guide_public_http");
+        legacyDir = new File(context.getCacheDir(), "guide_http");
+        if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) {
             Log.w(TAG, "Could not create cache dir " + dir);
         }
+    }
+
+    static boolean isPublicPath(String path) {
+        if (path == null) return false;
+        switch (path) {
+            case "/":
+            case "/index.html":
+            case "/boot.js":
+            case "/app.js":
+            case "/styles.css":
+            case "/map-tiles.js":
+            case "/telegram-web-app.js":
+            case "/noise.png":
+            case "/vendor/heic-to.js":
+            case "/icons/map-route-sector-climber.svg":
+            case "/icons/map-boulder-sector-mountain.svg":
+            case "/icons/map-boulder-climber.svg":
+            case "/icons/map-boulder-sector-climber.svg":
+            case "/icons/route-nav.png":
+            case "/icons/search-climber.png":
+            case "/api/catalog/manifest":
+            case "/api/catalog/bundle":
+                return true;
+            default:
+                // /uploads/ общий для каталога и вложений чатов; приватный API также мимо кэша.
+                return false;
+        }
+    }
+
+    void clearLegacyCache() {
+        // Старый прокси складывал произвольные GET в этот плоский каталог.
+        File[] entries = legacyDir.listFiles();
+        if (entries == null) return;
+        for (File entry : entries) {
+            if (!entry.delete()) Log.w(TAG, "Could not remove legacy cache entry");
+        }
+        if (!legacyDir.delete()) Log.w(TAG, "Could not remove legacy cache dir");
     }
 
     public static final class Entry {

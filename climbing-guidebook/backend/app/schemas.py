@@ -637,8 +637,28 @@ class ChatThreadRead(BaseModel):
     kind: Literal["personal", "event"]
     title: str
     last_message: str = ""
+    last_sender_name: str = ""
+    last_message_mine: bool = False
     last_at: Optional[datetime] = None
     member_count: int = 0
+
+
+class ChatUnreadPreview(BaseModel):
+    message_id: int
+    thread_id: str
+    sender_name: str
+    text: str
+
+
+class ChatUnreadRead(BaseModel):
+    personal: int
+    event: int
+    threads: dict[str, int]
+    latest: ChatUnreadPreview | None = None
+
+
+class ChatMarkRead(BaseModel):
+    message_id: int = Field(strict=True, gt=0, le=2**63 - 1)
 
 
 class ChatPersonalCreate(BaseModel):

@@ -3,6 +3,7 @@ package io.sixa9a.guide;
 import android.annotation.SuppressLint;
 import android.graphics.Color;
 import android.content.Intent;
+import android.net.ConnectivityManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -38,10 +39,12 @@ public class MainActivity extends AppCompatActivity {
     private static final String TAG = "SixA9AGuide";
     private WebView webView;
     private String guideHost = "92.246.76.142.sslip.io";
+    private int guidePort;
     private String guideBaseUrl;
     private String userAgent;
     private GuideHttpCache httpCache;
     private GuideUpdater updater;
+    private volatile boolean loadingOfflineShell;
     private boolean uiVisible;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
@@ -50,7 +53,7 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        WebView.setWebContentsDebuggingEnabled(true);
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG);
 
         webView = new WebView(this);
         setContentView(webView);
@@ -81,6 +84,7 @@ public class MainActivity extends AppCompatActivity {
 
         guideBaseUrl = baseUrlForProbe();
         guideHost = hostFromGuideUrl(guideBaseUrl);
+        guidePort = httpsPort(Uri.parse(guideBaseUrl));
         httpCache = new GuideHttpCache(this);
         updater = new GuideUpdater(this, new GuideUpdater.Host() {
             @Override
@@ -95,12 +99,13 @@ public class MainActivity extends AppCompatActivity {
         }, guideBaseUrl);
         updater.start();
 
-        probeHttpFromJava(guideBaseUrl);
+        runStartupMaintenance();
 
         webView.setBackgroundColor(Color.parseColor("#0f1419"));
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onConsoleMessage(android.webkit.ConsoleMessage consoleMessage) {
+                if (!BuildConfig.DEBUG) return true;
                 Log.i(TAG, "JS " + consoleMessage.messageLevel() + ": "
                         + consoleMessage.message()
                         + " @" + consoleMessage.sourceId() + ":" + consoleMessage.lineNumber());
@@ -134,16 +139,17 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public void onPageFinished(WebView view, String url) {
-                Log.i(TAG, "Page finished: " + url);
-                scheduleCatalogDebugSnapshots(view);
-                prefetchOfflineResources();
+                if (BuildConfig.DEBUG) scheduleCatalogDebugSnapshots(view);
+                if (!loadingOfflineShell && url != null && isGuideOrigin(Uri.parse(url))
+                        && hasActiveNetwork()) {
+                    prefetchOfflineResources();
+                }
             }
 
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 Log.e(TAG, "WebView error: " + error.getDescription()
-                        + " mainFrame=" + (request != null && request.isForMainFrame())
-                        + " url=" + (request != null ? request.getUrl() : "null"));
+                        + " mainFrame=" + (request != null && request.isForMainFrame()));
                 if (request != null && request.isForMainFrame() && isGuideAppUrl(request.getUrl())) {
                     updater.markWebLoadedOffline();
                     view.post(() -> view.loadUrl("file:///android_asset/guidebook/offline_fallback.html"));
@@ -152,7 +158,7 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
-                Log.e(TAG, "WebView SSL error: " + error + " url=" + error.getUrl());
+                Log.e(TAG, "WebView SSL error: " + error.getPrimaryError());
                 handler.cancel();
             }
         });
@@ -238,19 +244,29 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private WebResourceResponse proxyGuideRequest(WebResourceRequest request) {
-        if (request == null || request.getUrl() == null) return null;
-        if (!"GET".equalsIgnoreCase(request.getMethod())) return null;
+        if (request == null || !"GET".equalsIgnoreCase(request.getMethod())) return null;
         Uri uri = request.getUrl();
-        if (!"https".equalsIgnoreCase(uri.getScheme())) return null;
-        if (!guideHost.equalsIgnoreCase(uri.getHost())) return null;
+        if (!isGuideOrigin(uri)) return null;
+        String path = uri.getEncodedPath();
+        if (path == null || path.isEmpty()) path = "/";
+        // Остальное запрашивает сам WebView: он сохраняет Authorization, cookies и статусы HTTP.
+        if (!GuideHttpCache.isPublicPath(path)) return null;
 
-        String urlKey = uri.toString();
+        // Параметры запуска нужны JS, но не определяют содержимое публичной статики.
+        String urlKey = guideBaseUrl + path.substring(1);
+        boolean catalog = path.startsWith("/api/");
+        // После офлайн HTML берём JS/CSS из того же APK, даже если сеть формально активна.
+        if ((!request.isForMainFrame() && !catalog && loadingOfflineShell) || !hasActiveNetwork()) {
+            return offlineGuideResponse(request, uri, urlKey);
+        }
+
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(urlKey).openConnection();
-            conn.setInstanceFollowRedirects(true);
-            conn.setConnectTimeout(25000);
-            conn.setReadTimeout(120000);
+            conn.setInstanceFollowRedirects(false);
+            conn.setUseCaches(false);
+            conn.setConnectTimeout(catalog ? 25000 : 8000);
+            conn.setReadTimeout(catalog ? 120000 : 10000);
             conn.setRequestMethod("GET");
             if (userAgent != null) {
                 conn.setRequestProperty("User-Agent", userAgent);
@@ -258,8 +274,11 @@ public class MainActivity extends AppCompatActivity {
             conn.setRequestProperty("Accept-Encoding", "identity");
 
             int code = conn.getResponseCode();
-            InputStream raw = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
-            if (raw == null) return responseFromCache(urlKey, uri);
+            if (code >= 300 && code < 400) return null; // Редиректы выполняет только WebView.
+            if (code != 200) return offlineGuideResponse(request, uri, urlKey);
+
+            InputStream raw = conn.getInputStream();
+            if (raw == null) return offlineGuideResponse(request, uri, urlKey);
 
             byte[] bytes = GuideHttpCache.readAll(raw);
             String mime = conn.getContentType();
@@ -273,36 +292,40 @@ public class MainActivity extends AppCompatActivity {
             String reason = conn.getResponseMessage();
             if (reason == null) reason = "OK";
 
-            if (code == 200) {
-                httpCache.save(urlKey, bytes, mime, code, reason);
-                if (request.isForMainFrame()) updater.markWebLoadedOnline();
-            } else {
-                if (request.isForMainFrame()) updater.markWebLoadedOffline();
-                WebResourceResponse asset = GuideAssetLoader.open(this, uri);
-                if (asset != null) return asset;
-                return responseFromCache(urlKey, uri);
+            httpCache.save(urlKey, bytes, mime, code, reason);
+            if (request.isForMainFrame()) {
+                loadingOfflineShell = false;
+                updater.markWebLoadedOnline();
             }
 
             Map<String, String> headers = new HashMap<>();
             String ct = conn.getHeaderField("Content-Type");
             if (ct != null) headers.put("Content-Type", ct);
 
-            Log.d(TAG, "Proxy " + code + " " + uri);
+            Log.d(TAG, "Proxy " + code + " " + path);
             return new WebResourceResponse(mime, "utf-8", code, reason, headers, new ByteArrayInputStream(bytes));
         } catch (Exception e) {
-            Log.w(TAG, "Proxy network fail " + uri + ": " + e.getMessage());
+            Log.w(TAG, "Proxy network fail " + path + ": " + e.getMessage());
+            return offlineGuideResponse(request, uri, urlKey);
+        } finally {
             if (conn != null) conn.disconnect();
-            if (request.isForMainFrame()) updater.markWebLoadedOffline();
-            WebResourceResponse asset = GuideAssetLoader.open(this, uri);
-            if (asset != null) return asset;
-            return responseFromCache(urlKey, uri);
         }
     }
 
-    private WebResourceResponse responseFromCache(String urlKey, Uri uri) {
+    private WebResourceResponse offlineGuideResponse(WebResourceRequest request, Uri uri, String urlKey) {
+        if (request.isForMainFrame()) {
+            loadingOfflineShell = true;
+            updater.markWebLoadedOffline();
+        }
+        // Ответ на HTTPS-запрос, не переход на file://: WebView сохраняет origin и его IndexedDB.
+        WebResourceResponse asset = GuideAssetLoader.open(this, uri);
+        return asset != null ? asset : responseFromCache(urlKey);
+    }
+
+    private WebResourceResponse responseFromCache(String urlKey) {
         GuideHttpCache.Entry hit = httpCache.load(urlKey);
         if (hit == null) return null;
-        Log.i(TAG, "Proxy cache (offline) " + uri);
+        Log.i(TAG, "Proxy cache (offline) " + urlKey);
         Map<String, String> headers = new HashMap<>();
         if (hit.mime != null) headers.put("Content-Type", hit.mime);
         return new WebResourceResponse(
@@ -349,11 +372,28 @@ public class MainActivity extends AppCompatActivity {
         return base;
     }
 
-    private void probeHttpFromJava(String base) {
+    private boolean isGuideOrigin(Uri uri) {
+        return uri != null && "https".equalsIgnoreCase(uri.getScheme())
+                && guideHost.equalsIgnoreCase(uri.getHost()) && guidePort == httpsPort(uri);
+    }
+
+    private static int httpsPort(Uri uri) {
+        return uri.getPort() == -1 ? 443 : uri.getPort();
+    }
+
+    private boolean hasActiveNetwork() {
+        ConnectivityManager manager = getSystemService(ConnectivityManager.class);
+        return manager == null || manager.getActiveNetwork() != null;
+    }
+
+    private void runStartupMaintenance() {
         new Thread(() -> {
-            String healthUrl = base + "health";
+            httpCache.clearLegacyCache();
+            if (!hasActiveNetwork()) return;
+            String healthUrl = guideBaseUrl + "health";
+            HttpURLConnection conn = null;
             try {
-                HttpURLConnection conn = (HttpURLConnection) new URL(healthUrl).openConnection();
+                conn = (HttpURLConnection) new URL(healthUrl).openConnection();
                 conn.setConnectTimeout(15000);
                 conn.setReadTimeout(15000);
                 conn.setRequestMethod("GET");
@@ -361,39 +401,28 @@ public class MainActivity extends AppCompatActivity {
                 Log.i(TAG, "Java HTTP GET " + healthUrl + " -> " + code);
             } catch (Exception e) {
                 Log.e(TAG, "Java HTTP GET " + healthUrl + " failed: " + e.getMessage(), e);
+            } finally {
+                if (conn != null) conn.disconnect();
             }
         }).start();
     }
 
-    /** Прогрев HTTP-кэша: оболочка + catalog API для офлайн (как после первого онлайн-сеанса). */
+    /** Прогрев кэша публичного каталога; оболочка уже зашита в APK. */
     private void prefetchOfflineResources() {
         new Thread(() -> {
-            String base = guideBaseUrl.endsWith("/") ? guideBaseUrl.substring(0, guideBaseUrl.length() - 1) : guideBaseUrl;
-            String[] paths = {
-                    "/",
-                    "/index.html",
-                    "/boot.js",
-                    "/app.js",
-                    "/styles.css",
-                    "/map-tiles.js",
-                    "/icons/map-route-sector-climber.svg",
-                    "/icons/map-boulder-sector-mountain.svg",
-                    "/icons/map-boulder-climber.svg",
-                    "/icons/map-boulder-sector-climber.svg",
-                    "/api/catalog/manifest",
-                    "/api/catalog/bundle"
-            };
-            for (String path : paths) {
-                warmCacheGet(base + path);
-            }
+            warmCacheGet("/api/catalog/manifest");
+            warmCacheGet("/api/catalog/bundle");
         }).start();
     }
 
-    private void warmCacheGet(String urlKey) {
+    private void warmCacheGet(String path) {
+        if (!GuideHttpCache.isPublicPath(path) || !hasActiveNetwork()) return;
+        String urlKey = guideBaseUrl + path.substring(1);
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(urlKey).openConnection();
-            conn.setInstanceFollowRedirects(true);
+            conn.setInstanceFollowRedirects(false);
+            conn.setUseCaches(false);
             conn.setConnectTimeout(20000);
             conn.setReadTimeout(120000);
             conn.setRequestMethod("GET");
@@ -402,17 +431,16 @@ public class MainActivity extends AppCompatActivity {
             }
             conn.setRequestProperty("Accept-Encoding", "identity");
             int code = conn.getResponseCode();
-            InputStream raw = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            if (code != 200) return;
+            InputStream raw = conn.getInputStream();
             if (raw == null) return;
             byte[] bytes = GuideHttpCache.readAll(raw);
             String mime = conn.getContentType();
             if (mime != null && mime.contains(";")) {
                 mime = mime.substring(0, mime.indexOf(';')).trim();
             }
-            if (code == 200) {
-                httpCache.save(urlKey, bytes, mime, code, "OK");
-                Log.i(TAG, "Warm cache OK " + urlKey + " (" + bytes.length + " bytes)");
-            }
+            httpCache.save(urlKey, bytes, mime, code, "OK");
+            Log.i(TAG, "Warm cache OK " + urlKey + " (" + bytes.length + " bytes)");
         } catch (Exception e) {
             Log.d(TAG, "Warm cache skip " + urlKey + ": " + e.getMessage());
         } finally {
