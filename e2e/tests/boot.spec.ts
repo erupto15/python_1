@@ -1,4 +1,4 @@
-import { test, expect, installNetworkStubs, openApp, shot } from './helpers/fixtures';
+import { test, expect, installNetworkStubs, openApp, shot, waitForAppReady } from './helpers/fixtures';
 import { SEED } from './helpers/data';
 
 test.describe('boot', () => {
@@ -99,13 +99,14 @@ test.describe('boot', () => {
     expect(await page.evaluate(() => (window as any).isTelegramMiniAppLaunch())).toBe(true);
     await expect(page.locator('html')).toHaveClass(/\btg-mini-app\b/);
     await expect(page.locator('html')).not.toHaveClass(/tg-miniapp-duplicate/);
+    await waitForAppReady(page);
     await expect(page.locator('#catalogList [data-catalog-go="area"]').first()).toBeVisible();
   });
 
   test('reload keeps the app working (no duplicate-instance lockout)', async ({ page }) => {
     await openApp(page);
     await page.reload();
-    await expect(page.locator('#tgBootOverlay')).toBeHidden({ timeout: 15_000 });
+    await waitForAppReady(page);
     await expect(page.locator('#catalogList [data-catalog-go="area"]').first()).toBeVisible();
     await expect(page.locator('html')).not.toHaveClass(/tg-miniapp-duplicate/);
   });

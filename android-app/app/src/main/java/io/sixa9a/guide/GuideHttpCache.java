@@ -46,6 +46,7 @@ public final class GuideHttpCache {
             case "/icons/map-boulder-sector-climber.svg":
             case "/icons/route-nav.png":
             case "/icons/search-climber.png":
+            case "/icons/welcome-crag.jpg":
             case "/api/catalog/manifest":
             case "/api/catalog/bundle":
                 return true;

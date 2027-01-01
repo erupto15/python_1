@@ -1,4 +1,4 @@
-import { test, expect, openApp, shot } from './helpers/fixtures';
+import { test, expect, openApp, shot, waitForAppReady } from './helpers/fixtures';
 import { SEED } from './helpers/data';
 import type { Page } from '@playwright/test';
 
@@ -95,7 +95,7 @@ test.describe('theme', () => {
     await shot(page, testInfo, 'theme-light-catalog');
 
     await page.reload();
-    await expect(page.locator('#tgBootOverlay')).toBeHidden({ timeout: 15_000 });
+    await waitForAppReady(page);
     await expect(html).toHaveClass(/\btheme-light\b/);
 
     await page.locator('#appMenuBtn').click();

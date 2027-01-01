@@ -32,7 +32,7 @@ test('opens the chat shell in a new tab offline after a normal online start', as
   });
   expect(cached.names).toEqual([expect.stringMatching(/^guidebook-shell-v\d+$/), 'guidebook-unrelated']);
   expect(cached.paths).toEqual([
-    '/app.js', '/boot.js', '/icons/search-climber.png', '/index.html', '/map-tiles.js', '/noise.png',
+    '/app.js', '/boot.js', '/icons/search-climber.png', '/icons/welcome-crag.jpg', '/index.html', '/map-tiles.js', '/noise.png',
     '/styles.css', '/telegram-web-app.js',
   ]);
 

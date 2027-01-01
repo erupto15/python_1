@@ -6822,6 +6822,7 @@
                 this.auth = getAuthData();
                 const loggedIn = this.isLoggedIn();
                 document.documentElement.classList.toggle('is-logged-in', loggedIn);
+                this.syncWelcomeGate();
                 this.syncChatUnreadPolling();
                 window.syncOpenProfileButtonVisibility?.({ loggedIn });
                 if (document.getElementById('profile')?.classList.contains('active')) {
@@ -6831,6 +6832,45 @@
                     this.showChatsList();
                     void this.renderChatsTab();
                 }
+            }
+
+            welcomeGateVisible() {
+                const gate = document.getElementById('welcomeGate');
+                return !!gate && !gate.classList.contains('hidden');
+            }
+
+            syncWelcomeGate() {
+                const gate = document.getElementById('welcomeGate');
+                if (!gate) return;
+                const show = !this.isLoggedIn();
+                gate.classList.toggle('hidden', !show);
+                document.documentElement.classList.toggle('welcome-gate-open', show);
+                if (show) this.startWelcomeSlides();
+                else this.stopWelcomeSlides();
+            }
+
+            dismissWelcomeGateForTests() {
+                document.getElementById('welcomeGate')?.classList.add('hidden');
+                document.documentElement.classList.remove('welcome-gate-open');
+                this.stopWelcomeSlides();
+            }
+
+            startWelcomeSlides() {
+                if (this._welcomeSlideTimer) return;
+                this._welcomeSlideIndex = this._welcomeSlideIndex || 0;
+                this._welcomeSlideTimer = setInterval(() => {
+                    const slides = [...document.querySelectorAll('.welcome-gate-slide')];
+                    const dots = [...document.querySelectorAll('.welcome-gate-dots span')];
+                    if (!slides.length) return;
+                    this._welcomeSlideIndex = (this._welcomeSlideIndex + 1) % slides.length;
+                    slides.forEach((slide, index) => slide.classList.toggle('is-active', index === this._welcomeSlideIndex));
+                    dots.forEach((dot, index) => dot.classList.toggle('is-active', index === this._welcomeSlideIndex));
+                }, 3800);
+            }
+
+            stopWelcomeSlides() {
+                clearInterval(this._welcomeSlideTimer);
+                this._welcomeSlideTimer = null;
             }
 
             authDialogId(kind) {
@@ -7240,6 +7280,8 @@
                 document.getElementById('authRegisterToLoginBtn')?.addEventListener('click', () => this.openAuthDialog('login'));
                 document.getElementById('profileLoginBtn')?.addEventListener('click', () => this.openAuthDialog('login'));
                 document.getElementById('profileRegisterBtn')?.addEventListener('click', () => this.openAuthDialog('register'));
+                document.getElementById('welcomeLoginBtn')?.addEventListener('click', () => this.openAuthDialog('login'));
+                document.getElementById('welcomeRegisterBtn')?.addEventListener('click', () => this.openAuthDialog('register'));
                 document.getElementById('profileLogoutBtn')?.addEventListener('click', () => this.logout());
                 document.querySelectorAll('[data-password-toggle]').forEach((btn) => {
                     btn.addEventListener('click', () => {

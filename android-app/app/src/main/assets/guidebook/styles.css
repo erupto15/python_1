@@ -12790,3 +12790,129 @@
                 right: calc(var(--app-frame-x) + 12px);
             }
         }
+
+        .welcome-gate {
+            position: fixed;
+            inset: 0;
+            z-index: 1100;
+            display: flex;
+            color: #fff;
+            background: #10140f;
+        }
+
+        .welcome-gate.hidden {
+            display: none !important;
+        }
+
+        html.welcome-gate-open .container,
+        html.welcome-gate-open #appBottomNav {
+            visibility: hidden;
+        }
+
+        .welcome-gate-bg {
+            position: absolute;
+            inset: 0;
+            background:
+                linear-gradient(180deg, rgba(8, 12, 10, 0.18) 0%, rgba(8, 12, 10, 0.28) 42%, rgba(8, 12, 10, 0.78) 100%),
+                url('/icons/welcome-crag.jpg') center / cover no-repeat;
+        }
+
+        .welcome-gate-inner {
+            position: relative;
+            z-index: 1;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            width: 100%;
+            min-height: 100%;
+            padding: calc(28px + env(safe-area-inset-top)) 22px calc(22px + env(safe-area-inset-bottom));
+        }
+
+        .welcome-gate-brand {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 14px;
+            margin-top: 8vh;
+            text-align: center;
+        }
+
+        .welcome-gate-logo {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            transform: scale(1.85);
+            transform-origin: center;
+            filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.35));
+        }
+
+        .welcome-gate-brand h1 {
+            margin: 18px 0 0;
+            font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+            font-size: 42px;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            text-shadow: 0 2px 16px rgba(0, 0, 0, 0.45);
+        }
+
+        .welcome-gate-copy {
+            margin-top: auto;
+            padding: 0 8px 18px;
+            text-align: center;
+        }
+
+        .welcome-gate-slide {
+            display: none;
+            margin: 0;
+            font-size: 22px;
+            font-weight: 650;
+            line-height: 1.3;
+            text-shadow: 0 2px 14px rgba(0, 0, 0, 0.5);
+        }
+
+        .welcome-gate-slide.is-active {
+            display: block;
+        }
+
+        .welcome-gate-dots {
+            display: flex;
+            justify-content: center;
+            gap: 8px;
+            margin-top: 16px;
+        }
+
+        .welcome-gate-dots span {
+            width: 8px;
+            height: 8px;
+            border-radius: 999px;
+            background: rgba(255, 255, 255, 0.38);
+        }
+
+        .welcome-gate-dots span.is-active {
+            background: #fff;
+        }
+
+        .welcome-gate-actions {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 12px;
+        }
+
+        .welcome-gate-btn {
+            min-height: 52px;
+            border: 0;
+            border-radius: 999px;
+            font-size: 18px;
+            font-weight: 700;
+            cursor: pointer;
+        }
+
+        .welcome-gate-btn--primary {
+            background: #f5c518;
+            color: #1a1a1a;
+        }
+
+        .welcome-gate-btn--secondary {
+            background: rgba(255, 255, 255, 0.92);
+            color: #1a1a1a;
+        }

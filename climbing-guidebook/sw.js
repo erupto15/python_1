@@ -1,5 +1,5 @@
 /* Только публичная оболочка веб-версии; данные приложения загружаются напрямую. */
-const SHELL_CACHE = 'guidebook-shell-v110';
+const SHELL_CACHE = 'guidebook-shell-v111';
 const HOME = '/index.html';
 const CORE_ASSETS = new Map([
     ['/boot.js', 'script'],
@@ -11,13 +11,14 @@ const EXTRA_ASSETS = new Map([
     ['/telegram-web-app.js', 'script'],
     ['/noise.png', 'image'],
     ['/icons/search-climber.png', 'image'],
+    ['/icons/welcome-crag.jpg', 'image'],
 ]);
 const ASSETS = new Map([...CORE_ASSETS, ...EXTRA_ASSETS]);
 const CONTENT_TYPE = {
     document: /^text\/html\b/i,
     script: /^(?:application|text)\/(?:x-)?(?:javascript|ecmascript)\b/i,
     style: /^text\/css\b/i,
-    image: /^image\/png\b/i,
+    image: /^image\/(?:png|jpeg)\b/i,
 };
 const PUBLIC_FETCH = { credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' };
 

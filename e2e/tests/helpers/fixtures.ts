@@ -126,6 +126,8 @@ export async function waitForAppBooted(page: Page): Promise<void> {
 
 export async function waitForAppReady(page: Page): Promise<void> {
   await waitForAppBooted(page);
+  await page.evaluate(() => (window as any).app?.dismissWelcomeGateForTests?.());
+  await expect(page.locator('#welcomeGate')).toBeHidden();
   await expect(page.locator('#appBottomNav')).toBeVisible();
 }
 
