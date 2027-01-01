@@ -193,6 +193,8 @@ jobs:
               header Cache-Control "no-store, max-age=0"
               header Pragma "no-cache"
               root * ${APP_DIR}/climbing-guidebook
+              @legalIndex path /legal /legal/
+              rewrite @legalIndex /legal/index.html
               try_files {path} /index.html
               file_server
             }
