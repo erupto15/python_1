@@ -5,9 +5,11 @@ from __future__ import annotations
 import smtplib
 import ssl
 from email.message import EmailMessage
-from email.utils import formatdate, make_msgid
+from email.utils import formataddr, formatdate, make_msgid, parseaddr
 
 from app.config import settings
+
+SENDER_NAME = "support 6a9a"
 
 
 class MailerError(RuntimeError):
@@ -15,7 +17,8 @@ class MailerError(RuntimeError):
 
 
 def _sender() -> str:
-    return (settings.smtp_from or "").strip() or (settings.smtp_user or "").strip()
+    configured = (settings.smtp_from or "").strip() or (settings.smtp_user or "").strip()
+    return parseaddr(configured)[1]
 
 
 def is_configured() -> bool:
@@ -28,7 +31,7 @@ def send_email_sync(to: str, subject: str, body: str) -> None:
 
     sender = _sender()
     msg = EmailMessage()
-    msg["From"] = sender
+    msg["From"] = formataddr((SENDER_NAME, sender))
     msg["To"] = to
     msg["Subject"] = subject
     msg["Date"] = formatdate(localtime=False)
