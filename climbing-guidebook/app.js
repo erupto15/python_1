@@ -432,7 +432,7 @@
             if (now < _guidebookSystemBackLockUntil) return true;
             _guidebookSystemBackLockUntil = now + 280;
 
-            if (window.app?.dismissChatActionDialog?.() || window.app?.cancelChatDeleteSelection?.()) {
+            if (window.app?.dismissChatActionDialog?.()) {
                 return true;
             }
 
@@ -13471,7 +13471,6 @@
                     if (this._chatUnreadUserId && userId) void clearChatCache(this._chatUnreadUserId);
                     this._chatCacheSession = Symbol();
                     this.dismissChatActionDialog();
-                    this.cancelChatDeleteSelection();
                     const cacheStatus = document.getElementById('chatsCacheStatus');
                     if (cacheStatus) cacheStatus.textContent = '';
                     this._chatUnreadUserId = userId;
@@ -13596,7 +13595,6 @@
 
             showChatsList() {
                 this.stopChatsPolling();
-                this.cancelChatDeleteSelection();
                 this._openChatId = null;
                 this.closeChatEmojiPicker();
                 this.clearChatAttachDraft();
@@ -13608,7 +13606,6 @@
                 document.getElementById('chatsGuestBlock')?.classList.toggle('hidden', !guest);
                 document.getElementById('chatsMainBlock')?.classList.toggle('hidden', guest);
                 document.getElementById('chatsCreateBtn')?.classList.toggle('hidden', guest);
-                document.getElementById('chatsClearCacheBtn')?.classList.toggle('hidden', !chatCacheAccount());
                 this.syncChatsChrome();
             }
 
@@ -13630,41 +13627,25 @@
                 }
             }
 
-            cancelChatDeleteSelection() {
-                const wasSelecting = this._selectChatToDelete;
-                this._selectChatToDelete = false;
-                document.getElementById('chatsDeleteMode')?.classList.add('hidden');
-                return !!wasSelecting;
-            }
-
-            openChatActions(row = null) {
+            openChatActions(row) {
                 const userId = chatCacheAccount();
-                if (!userId || this._clearingChatCacheFor) return;
+                const chatId = row.dataset.chatId;
+                if (!userId || !chatId || this._clearingChatCacheFor) return;
                 const target = {
                     userId,
-                    chatId: row?.dataset.chatId || null,
+                    chatId,
                     kind: this._chatsKind || 'personal',
-                    title: row?.querySelector('strong')?.textContent || '',
+                    title: row.querySelector('strong')?.textContent || 'Чат',
                 };
-                if (this._selectChatToDelete && row) {
-                    this.cancelChatDeleteSelection();
-                    this.confirmChatAction('delete', target);
-                    return;
-                }
                 this._chatActionTarget = target;
-                document.getElementById('chatsActionsDialogTitle').textContent = target.title || 'Управление чатами';
+                document.getElementById('chatsActionsDialogTitle').textContent = target.title;
                 this.showChatActionDialog('chatsActionsDialog');
             }
 
-            confirmChatAction(action, target = this._chatActionTarget) {
+            confirmChatAction(action) {
+                const target = this._chatActionTarget;
                 if (!target || target.userId !== chatCacheAccount() || this._clearingChatCacheFor) return;
                 this.dismissChatActionDialog();
-                if (action === 'delete' && !target.chatId) {
-                    this._selectChatToDelete = true;
-                    document.getElementById('chatsDeleteMode')?.classList.remove('hidden');
-                    document.querySelector('#chatsList [data-chat-id]')?.focus();
-                    return;
-                }
                 const deleting = action === 'delete';
                 const title = document.getElementById('chatsCacheDialogTitle');
                 const description = document.getElementById('chatsCacheDialogDescription');
@@ -13672,21 +13653,19 @@
                 title.textContent = deleting ? `Удалить чат «${target.title}»?` : 'Очистить кэш сообщений?';
                 description.textContent = deleting
                     ? 'Чат и его сохранённая копия будут удалены у вас. У других участников переписка останется. Если кто-то напишет снова, чат появится с новой историей.'
-                    : `${target.chatId ? 'Сохранённые сообщения этого чата' : 'Все сохранённые переписки'} будут удалены только с этого устройства. На сервере сообщения останутся.`;
+                    : 'Сохранённые сообщения этого чата будут удалены только с этого устройства. На сервере сообщения останутся.';
                 confirm.textContent = deleting ? 'Удалить' : 'Очистить';
                 this._confirmedChatAction = { action, target };
                 this.showChatActionDialog('chatsCacheDialog');
             }
 
             async applyChatAction(action, { userId, chatId, kind }) {
-                if (!userId || userId !== chatCacheAccount() || this._clearingChatCacheFor) return;
+                if (!userId || !chatId || userId !== chatCacheAccount() || this._clearingChatCacheFor) return;
                 this._clearingChatCacheFor = userId;
                 const session = this._chatCacheSession = Symbol();
                 const isCurrent = () => session === this._chatCacheSession && userId === chatCacheAccount();
                 const deleting = action === 'delete';
-                const button = document.getElementById('chatsClearCacheBtn');
                 const status = document.getElementById('chatsCacheStatus');
-                if (button) button.disabled = true;
                 if (status) status.textContent = deleting ? 'Удаление чата…' : 'Очистка кэша…';
                 try {
                     if (deleting) {
@@ -13696,32 +13675,22 @@
                             this._chatsListPending = null;
                         }
                     }
-                    const cleared = chatId ? await removeCachedChat(userId, kind, chatId, undefined, !deleting)
-                        : await clearChatCache(userId);
+                    const cleared = await removeCachedChat(userId, kind, chatId, undefined, !deleting);
                     if (!isCurrent()) return;
                     if (status) status.textContent = deleting
                         ? (cleared ? 'Чат удалён.' : 'Чат удалён. Не удалось очистить его копию на устройстве.')
                         : cleared
                         ? 'Кэш сообщений очищен.'
                         : 'Не удалось очистить кэш сообщений. Попробуйте ещё раз.';
-                    const row = chatId ? document.querySelector(`#chatsList [data-chat-id="${CSS.escape(chatId)}"]`) : null;
+                    const row = document.querySelector(`#chatsList [data-chat-id="${CSS.escape(chatId)}"]`);
                     if (deleting) {
                         row?.closest('.chats-thread-row')?.remove();
                         if (this._openChatId === chatId && this.isChatThreadVisible(chatId)) this.showChatsList();
                         if (this.isChatListVisible()) void this.renderChatsTab({ quiet: true });
                         void this.refreshChatUnread(true);
-                    } else if (cleared && this._chatListOffline && chatId) {
+                    } else if (cleared && this._chatListOffline) {
                         const preview = row?.querySelector('.chats-preview');
                         if (preview) preview.textContent = 'История не сохранена';
-                    } else if (cleared && !chatId && this._chatListOffline && this.isChatListVisible()) {
-                        const list = document.getElementById('chatsList');
-                        if (list) {
-                            const note = document.createElement('p');
-                            note.className = 'chats-empty';
-                            note.textContent = 'На устройстве нет сохранённых чатов.';
-                            list.textContent = '';
-                            list.appendChild(note);
-                        }
                     }
                 } catch (error) {
                     if (isCurrent() && status) status.textContent = error?.status
@@ -13729,7 +13698,6 @@
                         : 'Не удалось удалить чат. Проверьте подключение и попробуйте ещё раз.';
                 } finally {
                     this._clearingChatCacheFor = null;
-                    if (button) button.disabled = false;
                 }
             }
 
@@ -13783,7 +13751,7 @@
                 if (quiet && !fromCache && (chats.status === 'rejected' || people.status === 'rejected')) return;
 
                 const peopleRows = people.status === 'fulfilled' ? people.value : [];
-                const trashIcon = document.querySelector('#chatsClearCacheBtn svg')?.outerHTML || '&#128465;';
+                const trashIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg>';
                 const chatResults = chatRows.map((row) => {
                     const members = Number(row.member_count) || 1;
                     const memberWord = members % 10 === 1 && members % 100 !== 11
@@ -14005,10 +13973,8 @@
                     }
                 });
                 document.getElementById('chatsLoginBtn')?.addEventListener('click', () => this.openAuthDialog('login'));
-                document.getElementById('chatsClearCacheBtn')?.addEventListener('click', () => this.openChatActions());
                 document.getElementById('chatsDeleteAction')?.addEventListener('click', () => this.confirmChatAction('delete'));
                 document.getElementById('chatsClearCacheAction')?.addEventListener('click', () => this.confirmChatAction('clear'));
-                document.getElementById('chatsCancelDeleteMode')?.addEventListener('click', () => this.cancelChatDeleteSelection());
                 document.querySelectorAll('#chatsActionsDialog form, #chatsCacheDialog form').forEach((form) => {
                     form.addEventListener('submit', (event) => {
                         event.preventDefault();
@@ -14072,10 +14038,6 @@
                     }
                     const row = e.target.closest('[data-chat-id], [data-person-id]');
                     if (!row) return;
-                    if (this._selectChatToDelete) {
-                        if (row.dataset.chatId) this.openChatActions(row);
-                        return;
-                    }
                     const title = row.querySelector('strong')?.textContent || 'Чат';
                     if (row.dataset.personId) {
                         void this.startPersonalChat(row.dataset.personId, title);

@@ -12,7 +12,6 @@ type Message = { id: number; body: string };
 const chatList = (page: Page) => page.locator('#chatsList');
 const chatRow = (page: Page, id: string) => chatList(page).locator(`[data-chat-id="${id}"]`);
 const rowActions = (page: Page, id: string) => chatList(page).locator(`button[data-chat-actions="${id}"]`);
-const globalActions = (page: Page) => page.locator('button#chatsClearCacheBtn');
 const confirmation = (page: Page) => page.locator('dialog#chatsCacheDialog');
 const cacheStatus = (page: Page) => page.locator('#chatsCacheStatus');
 const bubbles = (page: Page) => page.locator('#chatsMessages .chats-bubble');
@@ -84,10 +83,9 @@ function cachedMessageCount(page: Page, userId: string, threadId: string) {
   }), { userId, threadId });
 }
 
-test('clearing the chat cache removes offline data but keeps the server history', async ({ page }, testInfo) => {
+test('only chat rows have a trash button and cache clearing keeps the server history', async ({ page }, testInfo) => {
   const recipient = await registerViaApi(uniqueEmail('cache-recipient'), PASSWORD, 'Михаил Орлов');
   const { id, messagesApi, seeded } = await seedChat(recipient.user.id, SENDER_NAME, MESSAGES);
-  const list = chatList(page);
   const row = chatRow(page, id);
   const preview = row.locator('.chats-preview');
   const expectedBubbles = MESSAGES.map((body) => new RegExp(`${body}$`));
@@ -100,25 +98,18 @@ test('clearing the chat cache removes offline data but keeps the server history'
     await expect(bubbles(page)).toHaveText(expectedBubbles);
     await page.locator('#chatsThreadBack').click();
     await expect(preview).toHaveText(`${SENDER_NAME}: ${MESSAGES[1]}`);
-    await expect(globalActions(page)).toHaveAttribute('aria-label', 'Управление чатами');
-    await expect(globalActions(page)).toBeVisible();
+    const header = page.locator('#chats .chats-head');
+    await expect(header.locator('button')).toHaveText(['+ Создать']);
     await expect(rowActions(page, id)).toBeVisible();
+    await expect(rowActions(page, id).locator('svg')).toBeVisible();
     if (testInfo.project.name === 'mobile') await shot(page, testInfo, 'chat-management-buttons');
   });
 
   // Keep the app shell and auth online, but deny chats API requests from the page.
-  let allowList = false;
-  await page.route(isChatApi, (route) => {
-    const request = route.request();
-    if (allowList && request.method() === 'GET' && new URL(request.url()).pathname === '/api/chats') {
-      return route.fallback();
-    }
-    return route.abort();
-  });
+  await page.route(isChatApi, (route) => route.abort());
 
   await test.step('Cancel and read the cached conversation after an offline reload', async () => {
-    const { menu, clear } = await openActions(page, globalActions(page));
-    if (testInfo.project.name === 'mobile') await shot(page, testInfo, 'chat-global-actions');
+    const { menu, clear } = await openActions(page, rowActions(page, id));
     await clear.click();
     await expect(menu).toBeHidden();
     await expect(dialog).toHaveJSProperty('open', true);
@@ -136,22 +127,15 @@ test('clearing the chat cache removes offline data but keeps the server history'
     await expect(preview).toHaveText(`${SENDER_NAME}: ${MESSAGES[1]}`);
   });
 
-  await test.step('Confirm the clear and verify the offline list and history are gone', async () => {
-    const { clear } = await openActions(page, globalActions(page));
+  await test.step('Confirm the clear and verify the offline history is gone', async () => {
+    const { clear } = await openActions(page, rowActions(page, id));
     await clear.click();
     await dialog.getByRole('button', { name: 'Очистить', exact: true }).click();
     await expect(dialog).toBeHidden();
     await expect(cacheStatus(page)).toContainText('Кэш сообщений очищен');
 
     await reloadChatList(page);
-    await expect(list.getByText('Не удалось загрузить чаты')).toBeVisible();
-    await expect(row).toHaveCount(0);
-
-    // Let the list load without restoring message requests, so we can open the same thread offline.
-    allowList = true;
-    await navTo(page, 'catalog');
-    await navTo(page, 'chats');
-    await expect(preview).toHaveText(`${SENDER_NAME}: ${MESSAGES[1]}`);
+    await expect(preview).toHaveText('История не сохранена');
     await row.click();
     await expect(threadStatus(page)).toContainText(/нет сообщений/i);
     await expect(bubbles(page)).toHaveCount(0);
@@ -229,19 +213,10 @@ test('deleting a selected chat removes its offline cache but keeps the other par
   await page.locator('#chatsThreadBack').click();
   await expect.poll(() => cachedMessageCount(page, recipient.user.id, target.id)).toBe(target.seeded.length);
 
-  await test.step('Open the same delete confirmation from the row menu and from the global selection mode', async () => {
-    const local = await openActions(page, rowActions(page, target.id));
-    await local.remove.click();
-    await expect(local.menu).toBeHidden();
-    await expect(confirmDelete).toBeVisible();
-    await cancel.click();
-    await expect(dialog).toBeHidden();
-
-    const global = await openActions(page, globalActions(page));
-    await global.remove.click();
-    await expect(global.menu).toBeHidden();
-    await expect(dialog).toBeHidden();
-    await rowActions(page, target.id).click();
+  await test.step('Cancel deletion from the row menu and keep the cached chat', async () => {
+    const { menu, remove } = await openActions(page, rowActions(page, target.id));
+    await remove.click();
+    await expect(menu).toBeHidden();
     await expect(confirmDelete).toBeVisible();
     await cancel.click();
     await expect(dialog).toBeHidden();
@@ -250,12 +225,10 @@ test('deleting a selected chat removes its offline cache but keeps the other par
     await expect.poll(() => cachedMessageCount(page, recipient.user.id, target.id)).toBe(target.seeded.length);
   });
 
-  await test.step('Confirm deletion after picking the row and verify cache and server state', async () => {
-    const { menu, remove } = await openActions(page, globalActions(page));
+  await test.step('Confirm deletion from the row menu and verify cache and server state', async () => {
+    const { menu, remove } = await openActions(page, rowActions(page, target.id));
     await remove.click();
     await expect(menu).toBeHidden();
-    await expect(dialog).toBeHidden();
-    await row.click();
     await expect(confirmDelete).toBeVisible();
     if (testInfo.project.name === 'mobile') await shot(page, testInfo, 'chat-delete-confirmation');
 

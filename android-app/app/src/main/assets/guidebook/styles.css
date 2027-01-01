@@ -11627,7 +11627,6 @@
             font-weight: 750;
         }
 
-        .chats-head-actions,
         .chats-cache-dialog-actions {
             display: flex;
             flex-wrap: wrap;
@@ -11672,16 +11671,6 @@
             top: 50%;
             transform: translateY(-50%);
             color: var(--light-text);
-        }
-
-        .chats-delete-mode {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            flex: 0 0 auto;
-            gap: 8px;
-            margin-bottom: 10px;
-            font-size: 13px;
         }
 
         .chats-cache-status:not(:empty) {

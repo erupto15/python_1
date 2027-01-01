@@ -1014,12 +1014,7 @@
             <div class="card chats-card">
                 <div class="chats-head">
                     <h2 class="chats-title">Чаты</h2>
-                    <div class="chats-head-actions">
-                        <button type="button" class="chats-trash-btn hidden" id="chatsClearCacheBtn" aria-label="Управление чатами" title="Управление чатами" aria-haspopup="dialog">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg>
-                        </button>
-                        <button type="button" class="chats-create-btn" id="chatsCreateBtn">+ Создать</button>
-                    </div>
+                    <button type="button" class="chats-create-btn" id="chatsCreateBtn">+ Создать</button>
                 </div>
                 <div id="chatsGuestBlock" class="chats-guest hidden">
                     <p>Войдите, чтобы писать личные сообщения и собирать чаты событий.</p>
@@ -1027,10 +1022,6 @@
                 </div>
                 <div id="chatsMainBlock" class="hidden">
                     <p id="chatsCacheStatus" class="chats-cache-status" role="status"></p>
-                    <div id="chatsDeleteMode" class="chats-delete-mode hidden">
-                        <span role="status">Выберите чат для удаления</span>
-                        <button type="button" class="btn btn-ghost btn-small" id="chatsCancelDeleteMode">Отмена</button>
-                    </div>
                     <label class="chats-search">
                         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 16.5 20 20.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
                         <input type="search" id="chatsSearch" placeholder="Поиск чатов и аккаунтов" aria-label="Поиск чатов и аккаунтов" maxlength="80" autocomplete="off">
@@ -1096,7 +1087,7 @@
         </div>
 
         <dialog id="chatsActionsDialog" class="chats-cache-dialog" aria-labelledby="chatsActionsDialogTitle">
-            <h2 id="chatsActionsDialogTitle">Управление чатами</h2>
+            <h2 id="chatsActionsDialogTitle">Действия с чатом</h2>
             <form method="dialog" class="chats-action-menu">
                 <button type="button" class="btn btn-ghost" id="chatsDeleteAction">Удалить чат</button>
                 <button type="button" class="btn btn-ghost" id="chatsClearCacheAction">Очистить кэш</button>
