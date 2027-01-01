@@ -83,7 +83,7 @@ function cachedMessageCount(page: Page, userId: string, threadId: string) {
   }), { userId, threadId });
 }
 
-test('only chat rows have a trash button and cache clearing keeps the server history', async ({ page }, testInfo) => {
+test('clearing the cache keeps history online without saving it again until enabled', async ({ page }, testInfo) => {
   const recipient = await registerViaApi(uniqueEmail('cache-recipient'), PASSWORD, 'Михаил Орлов');
   const { id, messagesApi, seeded } = await seedChat(recipient.user.id, SENDER_NAME, MESSAGES);
   const row = chatRow(page, id);
@@ -127,23 +127,60 @@ test('only chat rows have a trash button and cache clearing keeps the server his
     await expect(preview).toHaveText(`${SENDER_NAME}: ${MESSAGES[1]}`);
   });
 
-  await test.step('Confirm the clear and verify the offline history is gone', async () => {
+  await test.step('Clear while online and verify the offline history is gone', async () => {
+    await page.unroute(isChatApi);
+    await reloadChatList(page);
+    await expect(preview).toHaveText(`${SENDER_NAME}: ${MESSAGES[1]}`);
     const { clear } = await openActions(page, rowActions(page, id));
     await clear.click();
     await dialog.getByRole('button', { name: 'Очистить', exact: true }).click();
     await expect(dialog).toBeHidden();
     await expect(cacheStatus(page)).toContainText('Кэш сообщений очищен');
 
+    await page.route(isChatApi, (route) => route.abort());
     await reloadChatList(page);
-    await expect(preview).toHaveText('История не сохранена');
+    await expect(preview).toHaveText('Только онлайн');
     await row.click();
     await expect(threadStatus(page)).toContainText(/нет сообщений/i);
     await expect(bubbles(page)).toHaveCount(0);
   });
 
-  await test.step('Read the original server history again after reconnecting', async () => {
+  await test.step('Read server history online without restoring the cleared cache', async () => {
     await expectServerHistory(messagesApi, recipient.access_token, seeded);
     await page.unroute(isChatApi);
+    await expect(bubbles(page)).toHaveText(expectedBubbles);
+    await reloadChatList(page);
+    await expect(preview).toHaveText('Только онлайн');
+    await row.click();
+    await expect(bubbles(page)).toHaveText(expectedBubbles);
+    await page.locator('#chatsThreadBack').click();
+    await expect(preview).toHaveText('Только онлайн');
+
+    await page.route(isChatApi, (route) => route.abort());
+    await reloadChatList(page);
+    await expect(preview).toHaveText('Только онлайн');
+    await row.click();
+    await expect(threadStatus(page)).toContainText(/нет сообщений/i);
+    await expect(bubbles(page)).toHaveCount(0);
+    await expect.poll(() => cachedMessageCount(page, recipient.user.id, id)).toBe(0);
+  });
+
+  await test.step('Enable offline storage and download the chat again', async () => {
+    await page.unroute(isChatApi);
+    await page.locator('#chatsThreadBack').click();
+    await expect(preview).toHaveText('Только онлайн');
+    await rowActions(page, id).click();
+    await page.locator('#chatsActionsDialog').getByRole('button', { name: 'Сохранять офлайн', exact: true }).click();
+    await expect(cacheStatus(page)).toContainText('Сохранение включено');
+    await row.click();
+    await expect(bubbles(page)).toHaveText(expectedBubbles);
+    await expect.poll(() => cachedMessageCount(page, recipient.user.id, id)).toBe(seeded.length);
+
+    await page.route(isChatApi, (route) => route.abort());
+    await reloadChatList(page);
+    await expect(preview).toHaveText(`${SENDER_NAME}: ${MESSAGES[1]}`);
+    await row.click();
+    await expect(threadStatus(page)).toContainText(/сохранённые сообщения/i);
     await expect(bubbles(page)).toHaveText(expectedBubbles);
   });
 });
