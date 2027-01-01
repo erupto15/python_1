@@ -144,7 +144,6 @@ test.describe('auth: login & logout', () => {
 
     await page.locator('#profileLogoutBtn').click();
     await expect(page.locator('#welcomeGate')).toBeVisible();
-    await page.evaluate(() => (window as any).app?.dismissWelcomeGateForTests?.());
     await expectGuest(page);
     const auth = await storedAuth(page);
     expect(auth.local?.accessToken ?? null).toBeNull();

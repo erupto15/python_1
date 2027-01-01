@@ -1,5 +1,5 @@
 import type { Page, Request } from '@playwright/test';
-import { expect, navTo } from './fixtures';
+import { dismissWelcomeGateForTests, expect, navTo } from './fixtures';
 
 export const AUTH_STORAGE_KEY = 'climbingApp_auth';
 
@@ -49,6 +49,7 @@ export async function expectLoggedIn(page: Page, email: string): Promise<void> {
 }
 
 export async function expectGuest(page: Page): Promise<void> {
+  await dismissWelcomeGateForTests(page);
   await expect(page.locator('#profileGuestBlock')).toBeVisible();
   await expect(page.locator('#profileUserBlock')).toBeHidden();
 }

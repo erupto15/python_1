@@ -124,14 +124,20 @@ export async function waitForAppBooted(page: Page): Promise<void> {
   await expect(page.locator('#tgBootOverlay')).toBeHidden({ timeout: 15_000 });
 }
 
-export async function waitForAppReady(page: Page): Promise<void> {
-  await waitForAppBooted(page);
+/** Guest tests keep using the catalog; the welcome gate is covered in welcome.spec.ts. */
+export async function dismissWelcomeGateForTests(page: Page): Promise<void> {
   await page.evaluate(() => (window as any).app?.dismissWelcomeGateForTests?.());
   await expect(page.locator('#welcomeGate')).toBeHidden();
+}
+
+export async function waitForAppReady(page: Page): Promise<void> {
+  await waitForAppBooted(page);
+  await dismissWelcomeGateForTests(page);
   await expect(page.locator('#appBottomNav')).toBeVisible();
 }
 
 export async function navTo(page: Page, tab: 'catalog' | 'map' | 'chats' | 'profile'): Promise<void> {
+  await dismissWelcomeGateForTests(page);
   await page.locator(`#appBottomNav [data-app-nav="${tab}"]`).click();
   await expect(page.locator(`#${tab}`)).toHaveClass(/\bactive\b/);
 }
