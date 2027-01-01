@@ -14406,9 +14406,12 @@
                 return '<span class="app-filter-arrow" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M2.2 4.2 6 8l3.8-3.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>';
             }
 
-            guideFilterPlaceCopyHtml(name, description, canExpand) {
-                const desc = String(description || '').trim();
-                return `<span class="app-filter-copy"><span class="app-filter-name">${this.escapeHtml(name)}</span>${desc ? `<span class="app-filter-desc">${this.escapeHtml(desc)}</span>` : ''}${canExpand ? this.guideFilterArrowHtml() : ''}</span>`;
+            guideFilterPlaceCopyHtml(name, desc, canExpand, expanded) {
+                const title = `<span class="app-filter-name">${this.escapeHtml(name)}</span>`;
+                const heading = canExpand
+                    ? `<button type="button" class="app-filter-place-toggle" aria-expanded="${expanded}">${title}${this.guideFilterArrowHtml()}</button>`
+                    : title;
+                return `<div class="app-filter-copy">${heading}${expanded && desc ? `<div class="app-filter-desc">${this.escapeHtml(desc)}</div>` : ''}</div>`;
             }
 
             guideFilterClimbRows(sectorId) {
@@ -14448,32 +14451,34 @@
                     const areaSectors = sectors
                         .filter((item) => Number(item.areaId) === areaId)
                         .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ru'));
-                    const expanded = open.area.has(areaId);
-                    const canExpand = areaSectors.length > 0;
+                    const areaDesc = String(area.description || '').trim();
+                    const canExpand = areaSectors.length > 0 || !!areaDesc;
+                    const expanded = canExpand && open.area.has(areaId);
                     const sectorHtml = expanded ? areaSectors.map((sector) => {
                         const sectorId = Number(sector.id);
-                        const sectorOpen = open.sector.has(sectorId);
                         const climbs = [
                             ...getRoutes().filter((item) => Number(item.sectorId) === sectorId),
                             ...getBoulders().filter((item) => Number(item.sectorId) === sectorId)
                         ];
-                        const sectorCanExpand = climbs.length > 0;
+                        const sectorDesc = String(sector.description || '').trim();
+                        const sectorCanExpand = climbs.length > 0 || !!sectorDesc;
+                        const sectorOpen = sectorCanExpand && open.sector.has(sectorId);
                         return `
                             <div class="app-filter-node app-filter-node--sector${sectorOpen ? ' is-open' : ''}">
                                 <div class="app-filter-row${sectorCanExpand ? '' : ' app-filter-row--leaf'}" ${sectorCanExpand ? `data-filter-toggle="sector" data-id="${sectorId}"` : ''}>
-                                    ${this.guideFilterPlaceCopyHtml(sector.name || 'Сектор', sector.description, sectorCanExpand)}
+                                    ${this.guideFilterPlaceCopyHtml(sector.name || 'Сектор', sectorDesc, sectorCanExpand, sectorOpen)}
                                     ${this.guideFilterCheckHtml('sector', sectorId, draft.sectorIds.has(sectorId))}
                                 </div>
-                                ${sectorOpen ? `<div class="app-filter-children">${this.guideFilterClimbRows(sectorId)}</div>` : ''}
+                                ${sectorOpen && climbs.length ? `<div class="app-filter-children">${this.guideFilterClimbRows(sectorId)}</div>` : ''}
                             </div>`;
                     }).join('') : '';
                     return `
                         <div class="app-filter-node${expanded ? ' is-open' : ''}">
                             <div class="app-filter-row${canExpand ? '' : ' app-filter-row--leaf'}" ${canExpand ? `data-filter-toggle="area" data-id="${areaId}"` : ''}>
-                                ${this.guideFilterPlaceCopyHtml(area.name || 'Район', area.description, canExpand)}
+                                ${this.guideFilterPlaceCopyHtml(area.name || 'Район', areaDesc, canExpand, expanded)}
                                 ${this.guideFilterCheckHtml('area', areaId, draft.areaIds.has(areaId))}
                             </div>
-                            ${expanded ? `<div class="app-filter-children">${sectorHtml}</div>` : ''}
+                            ${sectorHtml ? `<div class="app-filter-children">${sectorHtml}</div>` : ''}
                         </div>`;
                 }).join('');
             }
@@ -17179,16 +17184,20 @@
                 document.getElementById('guideFilterGradeTo')?.addEventListener('input', onGuideFilterRange('to'));
                 this.bindGuideFilterRangePointer();
                 document.getElementById('guideFilterPlaces')?.addEventListener('click', (e) => {
-                    if (e.target.closest('.app-filter-check')) return;
+                    if (e.target.closest('.app-filter-check, .app-filter-desc')) return;
                     const row = e.target.closest('[data-filter-toggle]');
                     if (!row) return;
                     const id = Number(row.dataset.id);
-                    const set = row.dataset.filterToggle === 'sector'
-                        ? this._guideFilterOpen.sector
-                        : this._guideFilterOpen.area;
+                    const kind = row.dataset.filterToggle === 'sector' ? 'sector' : 'area';
+                    const set = this._guideFilterOpen[kind];
+                    const keepFocus = row.contains(document.activeElement);
                     if (set.has(id)) set.delete(id);
                     else set.add(id);
                     this.renderGuideFilterPlaces();
+                    if (keepFocus) {
+                        e.currentTarget.querySelector(`[data-filter-toggle="${kind}"][data-id="${id}"] .app-filter-place-toggle`)
+                            ?.focus({ preventScroll: true });
+                    }
                 });
                 document.getElementById('guideFilterPlaces')?.addEventListener('change', (e) => {
                     const input = e.target.closest('[data-filter-check]');

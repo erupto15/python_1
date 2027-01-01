@@ -12373,6 +12373,20 @@
             min-width: 0;
         }
 
+        .app-filter-place-toggle {
+            display: flex;
+            align-items: baseline;
+            gap: 6px;
+            min-width: 0;
+            padding: 0;
+            border: 0;
+            background: transparent;
+            color: inherit;
+            font: inherit;
+            text-align: left;
+            cursor: pointer;
+        }
+
         .app-filter-name {
             font-size: 17px;
             font-weight: 600;
@@ -12382,6 +12396,9 @@
             color: var(--light-text);
             font-size: 14px;
             line-height: 1.35;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+            cursor: auto;
         }
 
         .app-filter-grade-note {
@@ -12391,6 +12408,7 @@
 
         .app-filter-arrow {
             display: block;
+            flex-shrink: 0;
             width: 14px;
             height: 14px;
             margin-top: 2px;

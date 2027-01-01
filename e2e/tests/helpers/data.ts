@@ -7,7 +7,7 @@ export const STATE_FILE = path.join(__dirname, '..', '..', '.e2e-state.json');
 export const SEED = {
   areaAlpha: { name: 'E2E Скалы Альфа', description: 'Тестовый район с трассами и боулдерами', latitude: 44.6, longitude: 34.1 },
   areaBeta: { name: 'E2E Район Бета', description: 'Второй тестовый район', latitude: 45.2, longitude: 35.4 },
-  sectorMixed: { name: 'E2E Сектор Смешанный', latitude: 44.6012, longitude: 34.1015 },
+  sectorMixed: { name: 'E2E Сектор Смешанный', description: 'В этом секторе есть оба вида трасс.', latitude: 44.6012, longitude: 34.1015 },
   sectorBoulder: { name: 'E2E Сектор Камни', latitude: 44.6031, longitude: 34.1042 },
   sectorBeta: { name: 'E2E Сектор Бета-1', latitude: 45.2008, longitude: 35.4011 },
   routeBlue: { name: 'E2E Синяя Птица', grade: '6a', length_m: 18, bolts: 7, description: 'Тестовая трасса по плите' },
